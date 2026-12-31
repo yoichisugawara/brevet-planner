@@ -7,7 +7,7 @@ let MAP = null, host = null, mkey = '';
 // ---------- 部品
 const btn = (t, act, o = {}) => `<button type="button" class="b ${o.c || ''}" data-act="${act}" ${o.v != null ? `data-v="${h(o.v)}"` : ''} ${o.d ? 'disabled' : ''} ${o.l ? `aria-label="${h(o.l)}"` : ''} ${o.on != null ? `aria-pressed="${!!o.on}"` : ''}>${t}</button>`;
 const seg = (list, act, cur, lead = '') => `<div class="sg" role="group">${lead ? `<span>${lead}</span>` : ''}${list.map(([v, t]) => `<button type="button" data-act="${act}" data-v="${h(v)}" aria-pressed="${v === cur}">${t}</button>`).join('')}</div>`;
-const fld = (l, key, v, o = {}) => `<label class="f" style="${o.s || ''}">${l}<input data-k="${key}" value="${h(v ?? '')}" type="${o.t || 'text'}" ${o.im ? `inputmode="${o.im}"` : ''} ${o.ph ? `placeholder="${h(o.ph)}"` : ''} autocomplete="off" ${o.a || ''}></label>`;
+const fld = (l, key, v, o = {}) => `<label class="f" style="${o.s || ''}">${l}<input data-k="${key}" value="${h(v ?? '')}" type="${o.t || 'text'}" ${o.t === 'date' ? 'min="2000-01-01" max="2099-12-31"' : ''} ${o.im ? `inputmode="${o.im}"` : ''} ${o.ph ? `placeholder="${h(o.ph)}"` : ''} autocomplete="off" ${o.a || ''}></label>`;
 const chk = (l, key, on) => `<label class="ck"><input type="checkbox" data-k="${key}" ${on ? 'checked' : ''}>${l}</label>`;
 const col = t => SV.COL[t] || '', sw = t => col(t) ? `<i class="swt" style="background:${col(t)}"></i>` : '';
 const CK = { レシート: 'PC', 有人: '有', フォト: '写' };
