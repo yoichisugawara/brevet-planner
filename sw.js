@@ -1,6 +1,6 @@
 // 同じアドレス内のほかのアプリや別の版のキャッシュに触れないよう、置き場所を名前に入れる
-const PRE = `brevet-app|${new URL(self.registration.scope).pathname}|`, V = PRE + 'd2ce0ebd1c', MAPC = 'map-offline-v1';
-const SHELL = ['./', 'index.html', 'app.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css', ...['app', 'core', 'xlsx', 'store', 'services', 'map', 'print', 'pdfcue', 'rwgps', 'ai', 'stops'].map(x => `js/${x}.js`)];
+const PRE = `brevet-app|${new URL(self.registration.scope).pathname}|`, V = PRE + '15944a1be1', MAPC = 'map-offline-v1';
+const SHELL = ['./', 'index.html', 'app.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css', ...['app', 'core', 'xlsx', 'store', 'services', 'map', 'print', 'pdfcue', 'rwgps', 'ai', 'stops', 'swap'].map(x => `js/${x}.js`)];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith(PRE) && x !== V).map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

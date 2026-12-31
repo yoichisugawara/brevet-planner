@@ -7,12 +7,13 @@ export function samplePoints(p, max = 40) {
   const need = p.points.map(q => q.km), step = Math.max(10, p.total / 25); for (let k = 0; k <= p.total; k += step) need.push(k); need.sort((a, b) => a - b);
   const gap = Math.max(3, p.total / max); const o = []; for (const k of need) if (!o.length || k - o.at(-1) >= gap) o.push(Math.round(k * 10) / 10); return o.slice(0, 60);
 }
+const jd = d => d.replace(/^0*(\d+)-0*(\d+)-0*(\d+)$/, '$1年$2月$3日');
 const dayStart = d => Date.parse(d + 'T00:00:00+09:00');
 export async function fetchWeather(p, trk, rows, keys) {
   if (!p.date) throw new Error('先に出発日を入れてください。');
   const t0 = dayStart(p.date), end = t0 + rows.at(-1).arr * 60000, now = Date.now();
-  if (t0 + p.start * 60000 > now + 15.5 * 864e5) throw new Error('天気予報は出発の約2週間前から取得できます。');
-  if (end < now - 2 * 864e5) throw new Error('出発日が過ぎているため、予報はありません。');
+  if (t0 + p.start * 60000 > now + 15.5 * 864e5) throw new Error(`出発日が${jd(p.date)}になっています。天気予報は、出発の約2週間前から取得できます。日付が違うときは、出発日を直してください。`);
+  if (end < now - 2 * 864e5) throw new Error(`出発日が${jd(p.date)}になっていて、過ぎているため予報はありません。日付が違うときは、出発日を直してください。`);
   return keys.wx === 'openweather' && keys.openweather ? openWeather(p, trk, t0, keys.openweather) : openMeteo(p, trk, t0, end);
 }
 const iso = t => new Date(t + 9 * 36e5).toISOString().slice(0, 10);
