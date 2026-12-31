@@ -303,7 +303,7 @@ const enc = v => { v = v < 0 ? ~(v << 1) : v << 1; let s = ''; while (v >= 32) {
 export function packLine(pts) { let a = 0, b = 0, c = 0, s = ''; const e = pts.some(q => q[2] != null); for (const q of pts) { const x = Math.round(q[0] * 1e5), y = Math.round(q[1] * 1e5), z = Math.round(q[2] ?? 0); s += enc(x - a) + enc(y - b) + (e ? enc(z - c) : ''); a = x; b = y; c = z; } return { e, s }; }
 export function unpackLine({ e, s }) { let i = 0, a = 0, b = 0, c = 0; const o = [], rd = () => { let r = 0, k = 0, v; do { v = s.charCodeAt(i++) - 63; if (!(v >= 0 && v < 64)) throw new Error('壊れたファイルです。'); r |= (v & 31) << k; k += 5; } while (v >= 32); return r & 1 ? ~(r >> 1) : r >> 1; }; while (i < s.length) { a += rd(); b += rd(); if (e) c += rd(); o.push([a / 1e5, b / 1e5, e ? c : null]); } return o; }
 export const FILE_KIND = 'brevet-plan';
-export function toShare(p) { const { track, weather, ...o } = p; return JSON.stringify({ kind: FILE_KIND, ...o, line: packLine(track), weather, points: p.points.map(q => q.path ? { ...q, path: packLine(q.path) } : q) }); }
+export function toShare(p) { const { track, weather, prep, edited, ...o } = p; return JSON.stringify({ kind: FILE_KIND, ...o, line: packLine(track), weather, points: p.points.map(q => q.path ? { ...q, path: packLine(q.path) } : q) }); }
 const F = (v, lo, hi, d = null) => { v = typeof v === 'number' ? v : NaN; return Number.isFinite(v) && v >= lo && v <= hi ? v : d; }, S = (v, n = 200) => String(v ?? '').slice(0, n);
 /** 人から届くファイルなので、決めた形のものだけを取り出す */
 export function fromShare(text) {
@@ -317,7 +317,7 @@ export function fromShare(text) {
   p.trains = (o.trains || []).slice(0, 300).map(t => ({ id: uid(), km: F(t.km, 0, 5000, 0), st: S(t.st, 60), dep: S(t.dep, 8), arr: S(t.arr, 8), to: S(t.to, 60), fare: S(t.fare, 20), memo: S(t.memo) }));
   if (o.ride) { p.ride = { log: {}, delays: (o.ride.delays || []).slice(0, 200).map(d => ({ km: F(d.km, 0, 5000, 0), min: F(d.min, -2880, 2880, 0), why: S(d.why, 60) })) }; for (const [k, v] of Object.entries(o.ride.log || {})) if (/^[a-z0-9]{4,16}$/.test(k)) { const a = F(v.arr, 0, 30000), d = F(v.dep, 0, 30000); p.ride.log[k] = { ...(a != null && { arr: a }), ...(d != null && { dep: d }) }; } }
   if (o.weather?.at && Array.isArray(o.weather.pts)) p.weather = { at: F(o.weather.at, 0, 1e14, 0), src: S(o.weather.src, 40), pts: o.weather.pts.slice(0, 200).map(w => ({ km: F(w.km, 0, 5000, 0), t0: F(w.t0, -1e5, 1e6, 0), h: (w.h || []).slice(0, 400).map(x => Array.isArray(x) ? x.slice(0, 6).map(v => F(v, -1000, 1000)) : null) })) };
-  ensureEnds(p); normSegs(p); return p;
+  if (o.done) p.done = { speed: !!o.done.speed, rest: !!o.done.rest }; ensureEnds(p); normSegs(p); return p;
 }
 
 // ---------- 天気(h[i] = [気温, 降水確率, 降水量, 天気コード, 風速, 風向]。t0 は最初の時刻の分)
