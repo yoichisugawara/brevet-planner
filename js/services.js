@@ -1,0 +1,130 @@
+// 外のサービスとのやり取り。キーは端末の中にだけ保存し、計画ファイルには入れない
+import { Track, dist, wxAt, relWind, simplify, pathLen, timeAt } from './core.js';
+const J = async (u, o = {}, ms = 25000) => { const c = new AbortController(), t = setTimeout(() => c.abort(), ms); try { const r = await fetch(u, { ...o, signal: c.signal, referrerPolicy: 'strict-origin-when-cross-origin' }); let j = null; try { j = await r.json(); } catch { } if (!r.ok) { const e = new Error(j?.reason || j?.message || j?.error?.message || `通信エラー ${r.status}`); e.status = r.status; throw e; } return j; } catch (e) { if (e.name === 'AbortError') throw new Error('応答がありませんでした。時間をおいて試してください。'); if (e instanceof TypeError) throw new Error(navigator.onLine === false ? '圏外のため取得できません。' : 'つながりませんでした。時間をおいて試してください。'); throw e; } finally { clearTimeout(t); } };
+
+// ---------- 天気
+export function samplePoints(p, max = 40) {
+  const need = p.points.map(q => q.km), step = Math.max(10, p.total / 25); for (let k = 0; k <= p.total; k += step) need.push(k); need.sort((a, b) => a - b);
+  const gap = Math.max(3, p.total / max); const o = []; for (const k of need) if (!o.length || k - o.at(-1) >= gap) o.push(Math.round(k * 10) / 10); return o.slice(0, 60);
+}
+const dayStart = d => Date.parse(d + 'T00:00:00+09:00');
+export async function fetchWeather(p, trk, rows, keys) {
+  if (!p.date) throw new Error('先に出発日を入れてください。');
+  const t0 = dayStart(p.date), end = t0 + rows.at(-1).arr * 60000, now = Date.now();
+  if (t0 + p.start * 60000 > now + 15.5 * 864e5) throw new Error('天気予報は出発の約2週間前から取得できます。');
+  if (end < now - 2 * 864e5) throw new Error('出発日が過ぎているため、予報はありません。');
+  return keys.wx === 'openweather' && keys.openweather ? openWeather(p, trk, t0, keys.openweather) : openMeteo(p, trk, t0, end);
+}
+const iso = t => new Date(t + 9 * 36e5).toISOString().slice(0, 10);
+async function openMeteo(p, trk, t0, end) {
+  const kms = samplePoints(p), c = kms.map(k => trk.at(k)), la = c.map(q => q[0].toFixed(3)).join(), lo = c.map(q => q[1].toFixed(3)).join();
+  const today = Date.parse(iso(Date.now()) + 'T00:00:00+09:00'), a = iso(Math.max(t0, today - 864e5)), b = iso(Math.min(Math.max(end, t0), today + 15 * 864e5));
+  const base = `https://api.open-meteo.com/v1/forecast?latitude=${la}&longitude=${lo}&timezone=Asia%2FTokyo&wind_speed_unit=ms&start_date=${a}&end_date=${b}`;
+  const arr = x => Array.isArray(x) ? x : [x];
+  // 気象庁モデルを優先し、足りない時間と降水確率は総合モデルで埋める
+  const [g, j] = await Promise.all([J(base + '&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_direction_10m'), J(base + '&models=jma_seamless&hourly=temperature_2m,precipitation,weather_code,wind_speed_10m,wind_direction_10m').catch(() => null)]);
+  const G = arr(g), K = j ? arr(j) : [];
+  return { at: Date.now(), src: 'Open-Meteo（気象庁モデル優先）', pts: G.map((x, i) => { const h = x.hourly, q = K[i]?.hourly; return { km: kms[i], t0: Math.round((Date.parse(h.time[0] + ':00+09:00') - t0) / 60000), h: h.time.map((_, n) => { const u = q && q.temperature_2m?.[n] != null && q.wind_speed_10m?.[n] != null ? q : h; return [u.temperature_2m[n], h.precipitation_probability?.[n] ?? null, u.precipitation?.[n] ?? null, u.weather_code?.[n] ?? h.weather_code?.[n] ?? null, u.wind_speed_10m[n], u.wind_direction_10m[n]]; }) }; }) };
+}
+const owCode = id => id == null ? null : id < 300 ? 95 : id < 600 ? 61 : id < 700 ? 71 : id < 800 ? 45 : id === 800 ? 0 : id <= 802 ? 2 : 3;
+async function openWeather(p, trk, t0, key) {
+  const kms = samplePoints(p, 14).slice(0, 18), out = [];
+  for (const k of kms) { const c = trk.at(k), r = await J(`https://api.openweathermap.org/data/3.0/onecall?lat=${c[0].toFixed(3)}&lon=${c[1].toFixed(3)}&exclude=current,minutely,alerts&units=metric&appid=${encodeURIComponent(key)}`).catch(e => { throw new Error(e.status === 401 ? 'OpenWeatherのキーが使えません。One Callの申し込みが済んでいるか確かめてください。' : e.message); });
+    out.push({ km: k, t0: Math.round((r.hourly[0].dt * 1000 - t0) / 60000), h: r.hourly.map(x => [x.temp, Math.round((x.pop ?? 0) * 100), x.rain?.['1h'] ?? x.snow?.['1h'] ?? 0, owCode(x.weather?.[0]?.id), x.wind_speed, x.wind_deg]) }); }
+  return { at: Date.now(), src: 'OpenWeather', pts: out };
+}
+/** 5kmごとの風。隣り合う同じ向きはまとめる */
+export function windRuns(p, trk, rows) {
+  if (!p.weather) return []; const n = Math.max(1, Math.round(p.total / 5)), o = [];
+  for (let i = 0; i < n; i++) { const a = p.total * i / n, b = p.total * (i + 1) / n, m = (a + b) / 2, w = wxAt(p, m, timeAt(p, rows, m)); const t = w ? relWind(trk.bearing(m - 2.5, 5), w.wd) : null; const l = o.at(-1); if (l && l.t === t) { l.b = b; l.s += w ? w.ws : 0; l.n++; } else o.push({ a, b, t, s: w ? w.ws : 0, n: 1 }); }
+  return o.map(x => ({ a: x.a, b: x.b, t: x.t, v: x.s / x.n }));
+}
+
+// ---------- 雨雲(気象庁)
+const jt = s => Date.UTC(+s.slice(0, 4), s.slice(4, 6) - 1, +s.slice(6, 8), +s.slice(8, 10), +s.slice(10, 12));
+export async function radarFrames() {
+  const B = 'https://www.jma.go.jp/bosai/jmatile/data/', [n1, n2, r] = await Promise.all(['nowc/targetTimes_N1.json', 'nowc/targetTimes_N2.json', 'rasrf/targetTimes.json'].map(u => J(B + u, { cache: 'no-store' }).catch(() => [])));
+  const f = [], now = [...n1].sort((a, b) => a.validtime < b.validtime ? 1 : -1)[0];
+  const nc = x => f.push({ t: jt(x.validtime), url: `${B}nowc/${x.basetime}/none/${x.validtime}/surf/hrpns/{z}/{x}/{y}.png`, max: 10, kind: 'ナウキャスト' }); if (now) nc(now); n2.filter(x => x.elements.includes('hrpns')).forEach(nc);
+  const last = Math.max(0, ...f.map(x => x.t)), best = new Map();
+  for (const x of r) { if (!x.elements.includes('rasrf') || x.validtime <= x.basetime) continue; const t = jt(x.validtime); if (t <= last) continue; const o = best.get(t); if (!o || o.basetime < x.basetime) best.set(t, x); }
+  best.forEach((x, t) => f.push({ t, url: `${B}rasrf/${x.basetime}/${x.member}/${x.validtime}/surf/rasrf/{z}/{x}/{y}.png`, max: 10, kind: '降水短時間予報' }));
+  if (!f.length) throw new Error('雨雲のデータを取得できませんでした。'); return f.sort((a, b) => a.t - b.t);
+}
+
+// ---------- 店や駅の検索(OpenStreetMap)
+const GY = '(すき家|吉野家|松屋|なか卯)', FR = '(ガスト|サイゼリヤ|ジョイフル|デニーズ|ココス|COCO|ジョナサン|バーミヤン|ロイヤルホスト|ビッグボーイ|びっくりドンキー|夢庵|さわやか|和食さと)', FF = '(マクドナルド|モスバーガー|ケンタッキー|ロッテリア|ミスタードーナツ|バーガーキング|フレッシュネス|丸亀製麺|はなまるうどん)';
+// ジャンルの色(白い文字が読める濃さ)
+export const COL = { コンビニ: '#1E7B34', 牛丼: '#B8400B', ファミレス: '#8E1F45', ファストフード: '#876000', スーパー: '#00707A', 公衆トイレ: '#1B72B8', 道の駅: '#6F35A5', 自転車店: '#6B4A2F', 最寄り駅: '#3A4657', 'ホテル、宿': '#4A3FB5', 入浴施設: '#C2185B', 食事: '#B8400B', 補給: '#876000', トイレ: '#1B72B8', 駅: '#3A4657', 店: '#00707A', 仮眠: '#4A3FB5', 休憩: '#946200', 寄り道: '#B93A00', 景色: '#577000', その他: '#5B6675' };
+export const CATS = [
+  { k: 'コンビニ', q: ['nwr[shop=convenience]'], on: 1, type: 'コンビニ', t: g => g.shop === 'convenience' },
+  { k: '牛丼', q: [`nwr[amenity~"fast_food|restaurant"][name~"${GY}"]`], on: 1, type: '食事', t: g => /すき家|吉野家|なか卯|(^|\s)松屋/.test(g.name || '') },
+  { k: 'ファミレス', q: [`nwr[amenity=restaurant][name~"${FR}"]`], type: '食事', t: g => new RegExp(FR).test(g.name || '') },
+  { k: 'ファストフード', q: [`nwr[amenity~"fast_food|restaurant|cafe"][name~"${FF}"]`], type: '食事', t: g => new RegExp(FF).test(g.name || '') },
+  { k: 'スーパー', q: ['nwr[shop=supermarket]'], type: '店', t: g => g.shop === 'supermarket' },
+  { k: '公衆トイレ', q: ['nwr[amenity=toilets][access!=private][access!=customers]'], type: 'トイレ', t: g => g.amenity === 'toilets' },
+  { k: '道の駅', q: ['nwr[name~"^道の駅"]'], on: 1, type: '道の駅', t: g => /^道の駅/.test(g.name || '') },
+  { k: '自転車店', q: ['nwr[shop=bicycle]'], type: '店', t: g => g.shop === 'bicycle' },
+  { k: '最寄り駅', q: ['nwr[railway~"^(station|halt)$"][station!=subway]'], type: '駅', r: 3000, t: g => /^(station|halt)$/.test(g.railway || '') },
+  { k: 'ホテル、宿', q: ['nwr[tourism~"^(hotel|hostel|guest_house|motel)$"]'], type: '仮眠', r: 2000, t: g => /^(hotel|hostel|guest_house|motel)$/.test(g.tourism || '') },
+  { k: '入浴施設', q: ['nwr[amenity=public_bath]'], type: '仮眠', r: 2000, t: g => g.amenity === 'public_bath' },
+];
+// 有志が運営する公開サーバー。使う時間とメモリを小さく申告しないと、混雑時に504で断られる
+const OP = ['https://ovp.dresel.systems/api-as/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+let opGood = 0; const wait = ms => new Promise(r => setTimeout(r, ms));
+async function overpass(q) {
+  let er; for (let k = 0; k < 3; k++) { if (k) await wait([0, 2500, 6000][k] * (overpass.pace ?? 1)); for (let i = 0; i < OP.length; i++) { const n = (opGood + i) % OP.length; try { const r = await J(OP[n], { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(q) }, 35000); if (!Array.isArray(r?.elements)) throw new Error('検索サービスが混んでいます'); if (r.remark && /error|timed out/i.test(r.remark)) throw new Error('検索に時間がかかりすぎました'); opGood = n; return r; } catch (e) { er = e; } } }
+  throw er;
+}
+export const setPace = v => { overpass.pace = v; };
+/** ルートを約5kmの四角に分け、25kmずつ調べる。失敗した区間は miss に入れて、残りは続ける */
+export async function searchPOI(p, trk, { ranges, have = [], radius, cats, onPart }) {
+  const found = new Map(have.map(x => [x.id, x])), parts = [], miss = []; for (const [a, b] of ranges) { const n = Math.max(1, Math.ceil((b - a) / 25)); for (let i = 0; i < n; i++) parts.push([a + (b - a) * i / n, a + (b - a) * (i + 1) / n]); }
+  const list = () => [...found.values()].sort((x, y) => x.km - y.km); let next = 0, done = 0, bad = 0, last;
+  const one = async ([a, b]) => {
+    const n = Math.max(1, Math.ceil((b - a) / 5)), body = []; for (let i = 0; i < n; i++) { const L = trk.slice(a + (b - a) * i / n, a + (b - a) * (i + 1) / n); let s = 90, w = 180, e = -180, t = -90; for (const q of L) { s = Math.min(s, q[0]); t = Math.max(t, q[0]); w = Math.min(w, q[1]); e = Math.max(e, q[1]); } for (const c of cats) { const d = (Math.max(radius, c.r || 0) + 30) / 111000, dx = d / Math.cos(s * Math.PI / 180), bb = [s - d, w - dx, t + d, e + dx].map(x => x.toFixed(4)).join(); for (const q of c.q) body.push(`${q}(${bb});`); } }
+    const r = await overpass(`[out:json][timeout:25][maxsize:67108864];(${body.join('')});out center tags;`);
+    for (const x of r.elements) { const lat = x.lat ?? x.center?.lat, lon = x.lon ?? x.center?.lon, g = x.tags || {}; if (lat == null) continue; const c = cats.find(c => c.t(g)); if (!c) continue; const lim = Math.max(radius, c.r || 0) / 1000 + 0.02, near = trk.nearest(lat, lon); if (!near) continue;
+      for (const h of near.all.filter(h => h.km >= a - 0.2 && h.km <= b + 0.2 && h.d <= lim)) { const nm = g.name || g.brand || g.operator || c.k, id = `${x.type}${x.id}@${Math.round(h.km)}`; if (found.has(id) || [...found.values()].some(f => f.name === nm && Math.abs(f.km - h.km) < 0.08)) continue;
+        const br = trk.bearing(Math.max(0, h.km - 0.05), 0.1), c0 = trk.at(h.km), an = Math.atan2((lon - c0[1]) * Math.cos(lat * Math.PI / 180), lat - c0[0]) * 180 / Math.PI, side = ((an - br + 540) % 360) - 180 >= 0 ? '右' : '左';
+        found.set(id, { id, km: h.km, d: h.d, side, name: String(nm).slice(0, 80) + (g.branch && !String(nm).includes(g.branch) ? ' ' + g.branch : ''), cat: c.k, type: c.type, lat, lon, oh: g.opening_hours || '' }); } }
+  };
+  const work = async () => { while (next < parts.length) { const k = parts[next++]; if (bad >= 2) { miss.push(k); continue; } try { await one(k); bad = 0; } catch (e) { last = e; bad++; miss.push(k); } done++; onPart?.(done, parts.length, list()); } };
+  await Promise.all([work(), work(), work()]); miss.sort((x, y) => x[0] - y[0]); const M = []; for (const [a, b] of miss) { const m = M.at(-1); if (m && Math.abs(m[1] - a) < 0.01) m[1] = b; else M.push([a, b]); }
+  return { list: list(), miss: M, error: last?.message };
+}
+/** 営業時間。true=開いている false=閉まっている null=不明 */
+export function isOpen(oh, dateMs) {
+  if (!oh) return null; const s = oh.trim(); if (/^24\s*\/\s*7$/.test(s)) return true; if (/[A-Z][a-z]{2} \d|week|SH|easter|sunrise|sunset|"/.test(s)) return null;
+  const d = new Date(dateMs + 9 * 36e5), wd = (d.getUTCDay() + 6) % 7, m = d.getUTCHours() * 60 + d.getUTCMinutes(), N = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']; const day = [null, null]; // 当日と前日
+  for (const rule of s.split(';').map(x => x.trim()).filter(Boolean)) {
+    const x = rule.match(/^((?:(?:Mo|Tu|We|Th|Fr|Sa|Su|PH)(?:\s*-\s*(?:Mo|Tu|We|Th|Fr|Sa|Su))?\s*,?\s*)*)(.*)$/); const sel = x[1].trim(), tm = x[2].trim(); let days = [0, 1, 2, 3, 4, 5, 6];
+    if (sel) { days = []; for (const t of sel.split(',').map(y => y.trim()).filter(Boolean)) { const [a, b] = t.split('-').map(y => N.indexOf(y.trim())); if (a < 0) continue; for (let i = a; ; i = (i + 1) % 7) { days.push(i); if (b == null || i === b) break; } } if (!days.length) continue; }
+    let v; if (/^(off|closed)$/i.test(tm)) v = []; else { v = []; for (const r of tm.split(',')) { const q = r.trim().match(/^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\+?$/); if (!q) return null; let a = +q[1] * 60 + +q[2], b = +q[3] * 60 + +q[4]; if (b <= a) b += 1440; v.push([a, b]); } }
+    if (days.includes(wd)) day[0] = v; if (days.includes((wd + 6) % 7)) day[1] = v;
+  }
+  return (day[0] || []).some(([a, b]) => m >= a && m < b) || (day[1] || []).some(([a, b]) => m + 1440 >= a && m + 1440 < b);
+}
+
+// ---------- 道引き(自転車)
+export async function route(pts) {
+  const r = await J(`https://routing.openstreetmap.de/routed-bike/route/v1/driving/${pts.map(q => q[1].toFixed(6) + ',' + q[0].toFixed(6)).join(';')}?overview=full&geometries=geojson&continue_straight=false`);
+  if (r.code !== 'Ok' || !r.routes?.[0]) throw new Error('道が見つかりませんでした。'); const x = r.routes[0]; return { km: x.distance / 1000, pts: x.geometry.coordinates.map(c => [c[1], c[0], null]) };
+}
+
+// ---------- 圏外用の地図
+const tx = (lon, z) => Math.floor((lon + 180) / 360 * 2 ** z), ty = (lat, z) => { const r = lat * Math.PI / 180; return Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * 2 ** z); };
+export function corridorTiles(trk) { const s = new Set(); for (let z = 5; z <= 14; z++) for (let k = 0; k <= trk.total; k += z >= 13 ? 0.4 : 1) { const [la, lo] = trk.at(k), x = tx(lo, z), y = ty(la, z), r = z >= 14 ? 0 : 1; if (z === 13) { for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) s.add(`${z}/${x + dx}/${y + dy}`); } else for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) s.add(`${z}/${x + dx}/${y + dy}`); } return [...s]; }
+export const MAP_CACHE = 'map-offline-v1';
+export const tileKey = (z, x, y) => `https://tiles.openfreemap.org/offline/${z}/${x}/${y}.pbf`;
+/** OpenFreeMapの決まり: 1回3,000枚・50MBまで、同時4本まで */
+export async function saveOffline(trk, onProg, stop = () => false) {
+  if (!('caches' in window)) throw new Error('このブラウザでは地図を保存できません。');
+  const c = await caches.open(MAP_CACHE), OF = 'https://tiles.openfreemap.org/'; const put = async u => { const r = await fetch(u); if (!r.ok) throw new Error('地図を保存できませんでした。'); await c.put(u, r.clone()); return r; };
+  const st = await (await put(OF + 'styles/liberty')).json(), pl = await (await put(OF + 'planet')).json(), tpl = pl.tiles[0];
+  for (const x of ['.json', '.png', '@2x.json', '@2x.png']) await put(st.sprite + x).catch(() => { });
+  const fonts = new Set(); st.layers.forEach(l => { const f = l.layout?.['text-font']; if (Array.isArray(f) && typeof f[0] === 'string') fonts.add(f.join()); }); for (const f of fonts) for (const r of ['0-255', '256-511', '8192-8447']) await put(st.glyphs.replace('{fontstack}', encodeURIComponent(f).replace(/%2C/g, ',')).replace('{range}', r)).catch(() => { });
+  const all = corridorTiles(trk), todo = []; for (const k of all) if (!(await c.match(tileKey(...k.split('/'))))) todo.push(k); const lot = todo.slice(0, 2900); let bytes = 0, n = 0, i = 0, fail = 0, full = false;
+  await Promise.all([0, 1, 2, 3].map(async () => { while (i < lot.length && !stop() && !full) { const [z, x, y] = lot[i++].split('/'); try { const r = await fetch(tpl.replace('{z}', z).replace('{x}', x).replace('{y}', y)); if (!r.ok && r.status !== 204 && r.status !== 404) throw 0; const b = r.ok && r.status !== 204 ? await r.arrayBuffer() : new ArrayBuffer(0); bytes += b.byteLength; await c.put(tileKey(z, x, y), new Response(b, { headers: { 'Content-Type': 'application/x-protobuf' } })); n++; } catch { fail++; } if (bytes > 48e6) full = true; onProg?.(all.length - todo.length + n, all.length, bytes); } }));
+  return { saved: n, total: all.length, left: todo.length - n, fail, bytes, full };
+}
