@@ -131,10 +131,28 @@ export const closeAt = (p, km) => p.start + Math.min(closeMin(km), goalLimit(p.t
 /** 地点の休む時間。離脱ポイントは、立ち寄り先の合計 */
 export const restOf = q => q.stops ? q.stops.reduce((s, x) => s + (x.rest || 0), 0) : q.rest || 0;
 
+// ---------- チェックでの停車。店で休めるPCと、写真や手続きだけで出る所を分ける
+export const CONV = /セブン|ファミリーマート|ファミマ|ローソン|ミニストップ|デイリー|セイコーマート|ポプラ|ニューデイズ|NewDays|コンビニ|7\s*-?\s*(Eleven|11)|Seven\s*-?\s*Eleven|Family\s*Mart|LAWSON|MINI\s*STOP/i;
+/** 種類ごとの停車時間の初期値(分)。conv=コンビニのPC、photo=写真やクイズ、other=有人チェックや、コンビニ以外のPC */
+export const STOPD = { conv: 10, photo: 3, other: 5 };
+export const stopKind = (q, p) => q.type === 'フォト' || q.type === 'クイズ' ? 'photo' : q.type === '有人' ? 'other' : q.type !== 'レシート' ? '' : CONV.test(String(q.name).normalize('NFKC')) || /^(PC|CP|通過|チェック)[\s\d-]*$/i.test(String(q.name).normalize('NFKC')) && p?.cues?.some(c => Math.abs(c.km - q.km) < .05 && CONV.test(c.info || '')) ? 'conv' : 'other';
+/** そこで休むか。写真や手続きだけの所は、10分以上にしたときだけ休憩とみなす */
+export const isBreak = (q, p) => { const k = stopKind(q, p); return !isControl(q.type) ? restOf(q) > 0 : k === 'conv' ? !q.av : !!k && (q.rest || 0) >= 10; };
+/** 停車時間の初期値を入れる。q.ra=初期値のまま。all なら、まだ0分のチェックにも入れる。手で入れた時間は変えない。q.av=混雑を避けて代わりに休む店 */
+export function fillStops(p, all = false) {
+  for (const q of p.points) if (q.av && !p.points.some(x => x.id === q.av.id)) { delete q.av; if (p.stp) q.ra = 1; else q.rest = STOPD.conv; } // 代わりに休む店を消したら、PCで休む形に戻す
+  if (!p.stp) return; for (const q of p.points) { const k = stopKind(q, p); if (!k) { if (q.ra) { q.rest = 0; delete q.ra; } continue; } if (all && !q.rest && !q.av) q.ra = 1; if (q.ra) q.rest = p.stp[q.av ? 'other' : k]; }
+}
+/** PCではレシートだけにして、近くの店 x(計画の地点)で休む */
+export function avoidPC(p, q, x, add) { unavoid(p, q); const t = q.rest || (p.stp || STOPD).conv; if (!p.points.includes(x)) p.points.push(x); q.av = { id: x.id, ...(add ? { add: 1 } : { was: x.rest || 0 }) }; x.rest = Math.max(x.rest || 0, t); q.rest = (p.stp || STOPD).other; if (p.stp) q.ra = 1; else delete q.ra; sortPts(p); }
+/** PCで休む形に戻す。そのために足した店は消す */
+export function unavoid(p, q) { const a = q.av; if (!a) return; const x = p.points.find(y => y.id === a.id); delete q.av; q.rest = x?.rest || (p.stp || STOPD).conv; if (p.stp && q.rest === p.stp.conv) q.ra = 1; else delete q.ra; if (x) { if (a.add) p.points = p.points.filter(y => y !== x); else x.rest = a.was || 0; } }
+
 /**
  * 通過予定。ride があれば実績と遅れを反映する。
  * 返り値の各行: arr 到着, dep 出発, lim 制限, left 制限までの余裕, vlim 仮想クローズを含む制限(ref なら参考), sav 貯金(vlim までの余裕),
  * km 正規の距離, act 寄り道込みで実際に走る距離(サイコンの表示)
+ * savd は発つときの貯金
  * 離脱ポイントの行には outs [{s, arr, dep, act}] と back {t, act, sav} が付く。arr は離れる時刻、dep は戻る時刻
  */
 export function compute(p, opt = {}) {
@@ -151,7 +169,7 @@ export function compute(p, opt = {}) {
     let dep = arr + rest + ex; if (a && a.dep != null) dep = a.dep;
     const lim = q.lim ?? null;
     const vlim = lim ?? (q.type === 'スタート' ? null : q.type === 'ゴール' ? p.start + goalLimit(p.total) : closeAt(p, q.km)), sv = m => vlim == null ? null : vlim - Math.round(m);
-    const r = { q, km: q.km, act: q.km + add, arr, dep, rest, ex, lim, left: lim == null ? null : lim - Math.round(arr), vlim, ref: lim == null, sav: sv(arr), done: !!(a && a.arr != null) };
+    const r = { q, km: q.km, act: q.km + add, arr, dep, rest, ex, lim, left: lim == null ? null : lim - Math.round(arr), vlim, ref: lim == null, sav: sv(arr), savd: sv(dep), done: !!(a && a.arr != null) };
     add += q.extra || 0;
     if (q.stops) { const v = speedAt(p, q.km) * ff, k = rest0 ? rest / rest0 : 0; let m = arr, d = r.act; r.outs = q.stops.map((s, i) => { m += q.legs[i] / v * 60; d += q.legs[i]; const o = { s, arr: m, act: d, rest: (s.rest || 0) * k, sav: sv(m) }; m += o.rest; o.dep = m; return o; }); r.back = { t: dep, act: q.km + add, sav: sv(dep) }; }
     rows.push(r); t = dep; km = q.km;
@@ -176,6 +194,21 @@ export function advise(p, margin = 30) {
   const nx = next[0], prev = base.filter(r => r.done).at(-1), rests = base.filter(r => (!r.done || r === prev) && r.km < nx.km && r.rest > 0 && !(p.ride?.log?.[r.q.id] || {}).dep);
   return { now, factor: f, next: nx, rests, margin };
 }
+/** 計画の段階で借金になる所。v=借金をなくすのに要る平均時速(休憩を除く)、f=今の速度の何倍か、cuts=代わりに減らす休憩 [{q, from, to}](減らしても足りなければ null) */
+export function debts(p) {
+  const bad = L => L.filter(r => r.q.type !== 'スタート' && (isControl(r.q.type) || r.rest) && r.q.limWarn == null && (r.sav < 0 || r.q.type !== 'ゴール' && r.savd < 0)), rows = compute(p), L = bad(rows); if (!L.length) return null;
+  let f = null; if (!bad(compute(p, { factor: 4 })).length) { let lo = 1, hi = 4; for (let i = 0; i < 30; i++) { const m = (lo + hi) / 2; bad(compute(p, { factor: m })).length ? lo = m : hi = m; } f = hi; }
+  const cut = {}, w = r => Math.round(r.rest), low = () => 5; let cuts = null;
+  for (let n = 0; n < 200; n++) {
+    const R = compute(p, { cutRest: cut }), d = bad(R)[0]; if (!d) { cuts = Object.entries(cut).map(([id, to]) => { const r = rows.find(r => r.q.id === id); return { q: r.q, from: w(r), to }; }); break; }
+    const need = Math.ceil(-(d.sav < 0 ? d.sav : d.savd)), C = R.filter(r => r.q.type !== '仮眠' && !r.q.stops && isBreak(r.q, p) && (r.km < d.km || r === d && d.sav >= 0) && w(r) > low(r)).sort((a, b) => w(b) - w(a)); if (!C.length) break;
+    const x = C[0], next = C[1] ? w(C[1]) : low(x); cut[x.q.id] = Math.max(low(x), w(x) - need, Math.min(next, w(x) - 1)); // 長い休憩から順に削る
+  }
+  const km = Math.max(...L.map(r => r.km)), worst = L.reduce((a, r) => Math.min(r.sav, r.q.type === 'ゴール' ? r.sav : r.savd) < Math.min(a.sav, a.q.type === 'ゴール' ? a.sav : a.savd) ? r : a); let a = 0, t = 0; for (const s of p.segs) { t += (s.to - a) / s.v; a = s.to; }
+  return { rows: L, first: L[0], worst, km, f, now: p.total / t, v: f && p.total / t * f, cuts };
+}
+/** r を発ってから、次の制限地点に間に合う、いちばん遅い平均時速。途中の休憩と寄り道も数える */
+export function needNext(p, rows, r) { const i = rows.indexOf(r), nx = rows.slice(i + 1).find(x => x.vlim != null && isControl(x.q.type)); if (!nx) return null; let t = nx.vlim - r.dep, d = nx.km - r.km; for (const x of rows.slice(i + 1, rows.indexOf(nx))) { t -= x.rest; d += x.q.extra || 0; } return { r: nx, km: d, v: t > 0 ? d / t * 60 : null }; }
 /** 次の制限地点に margin 分残して着くための平均時速 */
 export function speedToNext(p, margin = 30, nowMin = null, nowKm = null) {
   const rows = compute(p, { ride: true }), nx = rows.find(r => !r.done && r.lim != null); if (!nx) return null;
@@ -306,8 +339,9 @@ export function fromShare(text) {
   if (o?.kind !== FILE_KIND || !o.line) throw new Error('このアプリの計画ファイルではありません。');
   const p = newPlan(S(o.name) || '受け取った計画'); p.track = unpackLine(o.line); if (p.track.length < 2) throw new Error('ルートが入っていません。');
   p.id = /^[a-z0-9]{4,16}$/.test(o.id) ? o.id : uid(); p.total = F(o.total, 0.1, 5000, new Track(p.track).raw); p.start = F(o.start, 0, 1440, 360); p.ref = F(o.ref, 3, 60, 15); p.date = /^\d{4}-\d{2}-\d{2}$/.test(o.date) ? o.date : null; p.updated = F(o.updated, 0, 1e14, Date.now());
-  p.points = (o.points || []).slice(0, 2000).map(q => { const r = { id: /^[a-z0-9]{4,16}$/.test(q.id) ? q.id : uid(), km: F(q.km, 0, 5000, 0), name: S(q.name), type: S(q.type, 12) || 'その他', rest: F(q.rest, 0, 2880, 0), memo: S(q.memo, 1000) }; for (const k of ['lim', 'open', 'limWarn']) { const v = F(q[k], -1440, 30000); if (v != null) r[k] = v; } if (q.limSrc) r.limSrc = S(q.limSrc, 10); if (q.cue) r.cue = true; if (q.nmk) r.nmk = 1; if (q.nm) r.nm = S(q.nm); if (Array.isArray(q.nml)) r.nml = q.nml.slice(0, 6).map(x => [F(x?.[0], 0, 5000, 0), S(x?.[1], 80)]); if (Array.isArray(q.noff)) r.noff = [F(q.noff[0], 0, 5000, 0), S(q.noff[1], 80)]; if (F(q.lat, -90, 90) != null && F(q.lon, -180, 180) != null) { r.lat = q.lat; r.lon = q.lon; } if (F(q.extra, 0, 500)) r.extra = q.extra; if (q.path?.s) r.path = unpackLine(q.path);
+  p.points = (o.points || []).slice(0, 2000).map(q => { const r = { id: /^[a-z0-9]{4,16}$/.test(q.id) ? q.id : uid(), km: F(q.km, 0, 5000, 0), name: S(q.name), type: S(q.type, 12) || 'その他', rest: F(q.rest, 0, 2880, 0), memo: S(q.memo, 1000) }; for (const k of ['lim', 'open', 'limWarn']) { const v = F(q[k], -1440, 30000); if (v != null) r[k] = v; } if (q.limSrc) r.limSrc = S(q.limSrc, 10); if (q.cue) r.cue = true; if (q.ra) r.ra = 1; if (q.av && /^[a-z0-9]{4,16}$/.test(q.av.id)) r.av = { id: q.av.id, ...(q.av.add ? { add: 1 } : { was: F(q.av.was, 0, 2880, 0) }) }; if (q.nmk) r.nmk = 1; if (q.nm) r.nm = S(q.nm); if (Array.isArray(q.nml)) r.nml = q.nml.slice(0, 6).map(x => [F(x?.[0], 0, 5000, 0), S(x?.[1], 80)]); if (Array.isArray(q.noff)) r.noff = [F(q.noff[0], 0, 5000, 0), S(q.noff[1], 80)]; if (F(q.lat, -90, 90) != null && F(q.lon, -180, 180) != null) { r.lat = q.lat; r.lon = q.lon; } if (F(q.extra, 0, 500)) r.extra = q.extra; if (q.path?.s) r.path = unpackLine(q.path);
     if (Array.isArray(q.stops) && q.stops.length && Array.isArray(q.legs) && r.path) { r.stops = q.stops.slice(0, 30).map(x => { const y = { id: /^[a-z0-9]{4,16}$/.test(x?.id) ? x.id : uid(), name: S(x?.name) || '立ち寄り先', type: S(x?.type, 12) || '寄り道', rest: F(x?.rest, 0, 2880, 0), memo: S(x?.memo, 1000) }; if (F(x?.lat, -90, 90) != null && F(x?.lon, -180, 180) != null) { y.lat = x.lat; y.lon = x.lon; } return y; }); r.rest = 0; r.extra = F(q.extra, 0, 500, 0); r.legs = r.stops.map((_, i) => F(q.legs[i], 0, 500, 0)); r.legs.push(Math.max(0, r.extra - r.legs.reduce((a, b) => a + b, 0))); if (Array.isArray(q.via)) r.via = r.legs.map((_, i) => (Array.isArray(q.via[i]) ? q.via[i] : []).slice(0, 30).filter(c => Array.isArray(c) && F(c[0], -90, 90) != null && F(c[1], -180, 180) != null).map(c => [c[0], c[1]])); } return r; });
+  if (o.stp && typeof o.stp === 'object') p.stp = Object.fromEntries(Object.keys(STOPD).map(k => [k, F(o.stp[k], 0, 600, STOPD[k])]));
   p.segs = (o.segs || []).slice(0, 500).map(s => ({ to: F(s.to, 0, 5000, 0), v: F(s.v, 1, 60, p.ref) }));
   p.cues = (o.cues || []).slice(0, 3000).map(c => ({ km: F(c.km, 0, 5000, 0), name: S(c.name), dir: S(c.dir, 40), road: S(c.road, 60), info: S(c.info, 500) }));
   p.trains = (o.trains || []).slice(0, 300).map(t => ({ id: uid(), km: F(t.km, 0, 5000, 0), st: S(t.st, 60), dep: S(t.dep, 8), arr: S(t.arr, 8), to: S(t.to, 60), fare: S(t.fare, 20), memo: S(t.memo) }));

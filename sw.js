@@ -1,5 +1,5 @@
 // 同じアドレス内のほかのアプリや別の版のキャッシュに触れないよう、置き場所を名前に入れる
-const PRE = `brevet-app|${new URL(self.registration.scope).pathname}|`, V = PRE + '002db0df5f', MAPC = 'map-offline-v1';
+const PRE = `brevet-app|${new URL(self.registration.scope).pathname}|`, V = PRE + '2598000c04', MAPC = 'map-offline-v1';
 const SHELL = ['./', 'index.html', 'app.css', 'data/muni.json', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css', ...['app', 'core', 'xlsx', 'store', 'services', 'map', 'print', 'pdfcue', 'rwgps', 'ai', 'stops', 'swap', 'tp', 'help', 'gps', 'muni', 'jma', 'shops', 'icon', 'sun', 'elev', 'gsheet', 'route', 'diff', 'news', 'cue'].map(x => `js/${x}.js`)];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith(PRE) && x !== V).map(x => caches.delete(x)))).then(() => self.clients.claim())));

@@ -19,12 +19,13 @@ export function swap(p, { track = null, raw = 0, cue = null, cues = null, start 
   if (cue) {
     const s0 = p.start, d0 = p.date, before = p.points.map(q => ({ ...q })); C.setTotal(p, cue.total); C.applyCues(p, cue); p.date = d0 || p.date; const used = new Set();
     const mate = q => before.filter(o => !used.has(o.id) && (isControl(o.type) || o.cue) && isControl(o.type) === isControl(q.type) && (END.includes(q.type) || END.includes(o.type) ? o.type === q.type : Math.abs(o.km - q.km) < (isControl(q.type) ? Math.max(1, cue.total * .01) : .3))).sort((a, b) => Math.abs(a.km - q.km) - Math.abs(b.km - q.km))[0];
-    for (const q of p.points) { if (!q.cue) continue; const o = mate(q); if (!o) continue; used.add(o.id); q.id = o.id; q.rest = o.rest || q.rest; if (o.memo) q.memo = o.memo; for (const k of ['lat', 'lon', 'src', 'path', 'extra']) if (o[k] != null) q[k] = o[k]; }
+    for (const q of p.points) { if (!q.cue) continue; const o = mate(q); if (!o) continue; used.add(o.id); q.id = o.id; q.rest = o.rest || q.rest; q.ra = o.ra; if (o.ra == null) delete q.ra; if (o.av) q.av = o.av; if (o.memo) q.memo = o.memo; for (const k of ['lat', 'lon', 'src', 'path', 'extra']) if (o[k] != null) q[k] = o[k]; }
     // キューシートの店のうち休憩を入れたものと、対応する地点がないチェックポイント
     for (const o of before) { if (used.has(o.id) || p.points.some(q => q.id === o.id) || END.includes(o.type)) continue; if (isControl(o.type)) { if (o.cue) lost.push(o); else p.points.push(o); } else if (o.cue && o.rest) p.points.push(o); }
     p.points = p.points.filter(q => q.km <= p.total + .05); if (start == null) start = cue.start ?? s0;
   }
   if (start != null && start !== p.start) { C.shiftStart(p, start); p.weather = null; } if (date !== undefined && date !== p.date) { p.date = date || null; p.weather = null; } if (name) p.name = name;
+  p.points.forEach(q => { if (p.stp && q.cue && !p0.some(o => o.id === q.id) && C.stopKind(q, p)) q.ra = 1; }); C.fillStops(p);
   C.ensureEnds(p); C.normSegs(p); C.sortPts(p); const kept = p0.filter(o => !isControl(o.type) && p.points.some(q => q.id === o.id)).length;
   return { far, moved: moved.filter(id => p.points.some(q => q.id === id && q.path)), lost, kept };
 }

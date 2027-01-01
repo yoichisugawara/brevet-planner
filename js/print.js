@@ -1,15 +1,15 @@
 // 名刺カードと縦長PDF。文字の抜けを防ぐため、画像にしてPDFへ入れる(寸法はmmどおり)
-import { chain } from './shops.js'; import { compute, actAt, hm, isControl, sgn, wxAt, wxName, relWind } from './core.js';
+import { chain } from './shops.js'; import { stopKind, isBreak, compute, actAt, hm, isControl, sgn, wxAt, wxName, relWind } from './core.js';
 const FONT = "'BIZ UDPGothic','Hiragino Sans','Hiragino Kaku Gothic ProN','Yu Gothic UI','Meiryo','Noto Sans JP',sans-serif";
 export const PAPER = { tall: { name: '縦長カード（A4横向き）', W: 297, H: 210, cols: 5, rows: 2, w: 55, h: 91, mx: 11, my: 14 }, wide: { name: '横長カード（A4縦向き）', W: 210, H: 297, cols: 2, rows: 5, w: 91, h: 55, mx: 14, my: 11 } };
-export const defOpt = () => ({ paper: 'tall', type: true, lim: true, vl: true, rest: true, memo: false, wx: false, sav: false, cues: false, spare: true, overlap: true, trains: false, cut: true, dx: 0, dy: 0, per: 0, shops: true });
+export const defOpt = () => ({ paper: 'tall', type: true, lim: true, vl: true, rest: true, memo: false, wx: false, sav: true, cues: false, spare: true, overlap: true, trains: false, cut: true, dx: 0, dy: 0, per: 0, shops: true });
 /**
  * 印刷する行を作る。km は寄り道込みの実走距離(サイコンの表示)。
  * off: 寄り道のあとのチェックとゴールに添える {km: 正規の距離, lim}。blk: 離脱から復帰までのまとまり(a 始め, m 途中, z 終わり)
  */
 export function lines(p, trk, o) {
   const rows = compute(p).filter(r => o.shops || isControl(r.q.type) || r.rest || r.q.extra), L = [];
-  const money = (v, ref) => o.sav && v != null ? [(v < 0 ? '借' : '貯') + sgn(v).slice(1) + (ref ? '(参考)' : '')] : [], name = q => (o.type && !q.name.startsWith(q.type) && !(q.type === 'コンビニ' && chain(q.name)) /* 店名で分かるので省く */ ? q.type + ' ' : '') + q.name;
+  const money = (v, ref) => o.sav && v != null ? [(v < 0 ? '借' : '貯') + sgn(v).slice(1) + (ref ? '(参考)' : '')] : [], two = (r, brk) => o.sav && brk && r.rest && r.vlim != null ? [`${money(r.sav)[0]}→${r.sav < 0 === r.savd < 0 ? sgn(r.savd).slice(1) : money(r.savd)[0]}${r.ref ? '(参考)' : ''}`] : money(r.sav, r.ref), name = q => (o.type && !q.name.startsWith(q.type) && !(q.type === 'コンビニ' && chain(q.name)) /* 店名で分かるので省く */ ? q.type + ' ' : '') + q.name;
   const wx = (km, t) => { const w = o.wx && wxAt(p, km, t); return w ? [`${wxName(w.code)} ${Math.round(w.temp)}℃ ${relWind(trk.bearing(km), w.wd).replace('い風', '').replace('風', '')}${Math.round(w.ws)}m`] : []; };
   for (const r of rows) {
     const q = r.q, ctl = isControl(q.type), off = ctl && r.act - r.km > .049;
@@ -18,7 +18,7 @@ export function lines(p, trk, o) {
       for (const x of r.outs) L.push({ km: x.act, blk: 'm', title: name(x.s), sub: [...(o.rest && x.rest ? [`休${Math.round(x.rest)}分`] : []), ...wx(r.km, x.arr)].join(' '), memo: o.memo ? x.s.memo || '' : '', time: hm(x.arr) });
       L.push({ km: r.back.act, blk: 'z', title: 'ルートに復帰', sub: [...(o.lim && o.vl ? [`参考制限${hm(r.vlim)}`] : []), ...money(r.back.sav, true)].join(' '), memo: '', time: hm(r.back.t) }); continue;
     }
-    L.push({ km: r.act, ctl, title: name(q) + (o.lim && r.lim != null && !off ? `(${hm(r.lim)})` : ''), ...(off ? { off: { km: r.km, lim: o.lim ? r.lim : null } } : {}), sub: [...(o.rest && r.rest ? [`休${r.rest}分`] : []), ...(q.extra ? [`往復${q.extra.toFixed(1)}km`] : []), ...(o.lim && o.vl && !ctl && r.vlim != null ? [`参考制限${hm(r.vlim)}`] : []), ...money(r.sav, r.ref), ...wx(r.km, r.arr)].join(' '), memo: o.memo ? q.memo || '' : '', time: hm(r.arr) });
+    L.push({ km: r.act, ctl, title: name(q) + (o.lim && r.lim != null && !off ? `(${hm(r.lim)})` : ''), ...(off ? { off: { km: r.km, lim: o.lim ? r.lim : null } } : {}), sub: [...(o.rest && r.rest ? [`${!ctl || isBreak(q, p) ? '休' : stopKind(q, p) === 'photo' ? q.type === 'クイズ' ? '確認' : '撮影' : '手続き'}${r.rest}分`] : []), ...(q.extra ? [`往復${q.extra.toFixed(1)}km`] : []), ...(o.lim && o.vl && !ctl && r.vlim != null ? [`参考制限${hm(r.vlim)}`] : []), ...two(r, isBreak(q, p)), ...wx(r.km, r.arr)].join(' '), memo: o.memo ? q.memo || '' : '', time: hm(r.arr) });
   }
   if (o.cues) { const done = new Set(rows.filter(r => !r.outs).map(r => r.km.toFixed(1))); const at = k => { let r = rows[0]; for (const x of rows) if (x.km <= k) r = x; let m = r.dep, a = r.km; for (const s of p.segs) { const hi = Math.min(k, s.to); if (hi > a) { m += (hi - a) / s.v * 60; a = hi; } } return m; };
     for (const c of p.cues) if (!done.has(c.km.toFixed(1))) L.push({ km: actAt(p, c.km, true), cue: true, title: `${c.dir ? c.dir + ' ' : ''}${c.name}`, sub: [c.road, c.info].filter(Boolean).join(' ').replace(/\s+/g, ' '), memo: '', time: hm(at(c.km)) }); L.sort((a, b) => a.km - b.km); }
