@@ -1,6 +1,6 @@
 // Excel(.xlsx)を読むだけの小さな部品
 async function inflate(u8) { const s = new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate-raw')); return new Uint8Array(await new Response(s).arrayBuffer()); }
-export async function unzip(buf) {
+export async function unzip(buf, re = /\.(xml|rels)$/) {
   const v = new DataView(buf), u = new Uint8Array(buf); let e = -1;
   for (let i = u.length - 22; i >= Math.max(0, u.length - 70000); i--) if (v.getUint32(i, true) === 0x06054b50) { e = i; break; }
   if (e < 0) throw new Error('Excel(.xlsx)として読めないファイルです。');
@@ -9,7 +9,7 @@ export async function unzip(buf) {
     if (v.getUint32(o, true) !== 0x02014b50) break;
     const m = v.getUint16(o + 10, true), cs = v.getUint32(o + 20, true), us = v.getUint32(o + 24, true), nl = v.getUint16(o + 28, true), xl = v.getUint16(o + 30, true), cl = v.getUint16(o + 32, true), lo = v.getUint32(o + 42, true);
     const name = new TextDecoder().decode(u.subarray(o + 46, o + 46 + nl)), d = lo + 30 + v.getUint16(lo + 26, true) + v.getUint16(lo + 28, true);
-    if (/\.(xml|rels)$/.test(name) && us < 40e6) out[name] = async () => new TextDecoder().decode(m === 8 ? await inflate(u.subarray(d, d + cs)) : u.subarray(d, d + cs));
+    if (re.test(name) && us < 40e6) out[name] = async () => new TextDecoder().decode(m === 8 ? await inflate(u.subarray(d, d + cs)) : u.subarray(d, d + cs));
     o += 46 + nl + xl + cl;
   }
   return out;
