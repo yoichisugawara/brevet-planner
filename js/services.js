@@ -1,5 +1,5 @@
 // 外のサービスとのやり取り。キーは端末の中にだけ保存し、計画ファイルには入れない
-import { Track, dist, wxAt, relWind, simplify, pathLen, timeAt } from './core.js';
+import * as SP from './shops.js'; import { Track, dist, wxAt, relWind, simplify, pathLen, timeAt } from './core.js';
 const J = async (u, o = {}, ms = 25000) => { const c = new AbortController(), t = setTimeout(() => c.abort(), ms); try { const r = await fetch(u, { ...o, signal: c.signal, referrerPolicy: 'strict-origin-when-cross-origin' }); let j = null; try { j = await r.json(); } catch { } if (!r.ok) { const e = new Error(j?.reason || j?.message || j?.error?.message || `通信エラー ${r.status}`); e.status = r.status; throw e; } return j; } catch (e) { if (e.name === 'AbortError') throw new Error('応答がありませんでした。時間をおいて試してください。'); if (e instanceof TypeError) throw new Error(navigator.onLine === false ? '圏外のため取得できません。' : 'つながりませんでした。時間をおいて試してください。'); throw e; } finally { clearTimeout(t); } };
 
 // ---------- 天気
@@ -100,8 +100,8 @@ export async function searchPOI(p, trk, { ranges, have = [], radius, cats, onPar
         found.set(id, { id, km: h.km, d: h.d, side, name: String(nm).slice(0, 80) + (g.branch && !String(nm).includes(g.branch) ? ' ' + g.branch : ''), cat: c.k, type: c.type, lat, lon, oh: g.opening_hours || '' }); } }
   };
   const work = async () => { while (next < parts.length) { const k = parts[next++]; if (bad >= 2) { miss.push(k); continue; } try { await one(k); bad = 0; } catch (e) { last = e; bad++; miss.push(k); } done++; onPart?.(done, parts.length, list()); } };
-  await Promise.all([work(), work(), work()]); miss.sort((x, y) => x[0] - y[0]); const M = []; for (const [a, b] of miss) { const m = M.at(-1); if (m && Math.abs(m[1] - a) < 0.01) m[1] = b; else M.push([a, b]); }
-  return { list: list(), miss: M, error: last?.message };
+  const OF = Promise.all(ranges.map(([a, b]) => SP.near(trk, radius / 1000 + .02, a, b))).then(x => x.flat()).catch(() => []); await Promise.all([work(), work(), work()]); const shops = await OF; miss.sort((x, y) => x[0] - y[0]); const M = []; for (const [a, b] of miss) { const m = M.at(-1); if (m && Math.abs(m[1] - a) < 0.01) m[1] = b; else M.push([a, b]); }
+  return { list: SP.merge(list(), shops, { cats: cats.map(c => c.k), radius: radius / 1000 }), miss: M, error: last?.message };
 }
 /** 営業時間。true=開いている false=閉まっている null=不明 */
 export function isOpen(oh, dateMs) {

@@ -1,5 +1,5 @@
 // 名刺カードと縦長PDF。文字の抜けを防ぐため、画像にしてPDFへ入れる(寸法はmmどおり)
-import { compute, actAt, hm, isControl, sgn, wxAt, wxName, relWind } from './core.js';
+import { chain } from './shops.js'; import { compute, actAt, hm, isControl, sgn, wxAt, wxName, relWind } from './core.js';
 const FONT = "'BIZ UDPGothic','Hiragino Sans','Hiragino Kaku Gothic ProN','Yu Gothic UI','Meiryo','Noto Sans JP',sans-serif";
 export const PAPER = { tall: { name: '縦長カード（A4横向き）', W: 297, H: 210, cols: 5, rows: 2, w: 55, h: 91, mx: 11, my: 14 }, wide: { name: '横長カード（A4縦向き）', W: 210, H: 297, cols: 2, rows: 5, w: 91, h: 55, mx: 14, my: 11 } };
 export const defOpt = () => ({ paper: 'tall', type: true, lim: true, vl: true, rest: true, memo: false, wx: false, sav: false, cues: false, spare: true, overlap: true, trains: false, cut: true, dx: 0, dy: 0, per: 0, shops: true });
@@ -9,7 +9,7 @@ export const defOpt = () => ({ paper: 'tall', type: true, lim: true, vl: true, r
  */
 export function lines(p, trk, o) {
   const rows = compute(p).filter(r => o.shops || isControl(r.q.type) || r.rest || r.q.extra), L = [];
-  const money = (v, ref) => o.sav && v != null ? [(v < 0 ? '借' : '貯') + sgn(v).slice(1) + (ref ? '(参考)' : '')] : [], name = q => (o.type && !q.name.startsWith(q.type) ? q.type + ' ' : '') + q.name;
+  const money = (v, ref) => o.sav && v != null ? [(v < 0 ? '借' : '貯') + sgn(v).slice(1) + (ref ? '(参考)' : '')] : [], name = q => (o.type && !q.name.startsWith(q.type) && !(q.type === 'コンビニ' && chain(q.name)) /* 店名で分かるので省く */ ? q.type + ' ' : '') + q.name;
   const wx = (km, t) => { const w = o.wx && wxAt(p, km, t); return w ? [`${wxName(w.code)} ${Math.round(w.temp)}℃ ${relWind(trk.bearing(km), w.wd).replace('い風', '').replace('風', '')}${Math.round(w.ws)}m`] : []; };
   for (const r of rows) {
     const q = r.q, ctl = isControl(q.type), off = ctl && r.act - r.km > .049;
