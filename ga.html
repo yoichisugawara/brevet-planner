@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>brevet-planner</title>
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-+qhK5yuAQ19hQWX4MbSyhw3n/w+L+aFSj5cY9C1k+uo=' https://www.googletagmanager.com; connect-src https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; img-src https://*.google-analytics.com https://www.googletagmanager.com; base-uri 'none'; form-action 'none'">
+<script>(()=>{let on=0;const W={test:x=>typeof x==='string'&&/^[a-z_]{2,20}$/.test(x)};const U='https://yoichisugawara.github.io',J={};
+/* この箱は保存場所を使えないので、Googleの部品がCookieに書く番号は、ここ(メモリー)で受けて、親のアプリに預ける */
+Object.defineProperty(window,'origin',{value:U});
+Object.defineProperty(document,'cookie',{get:()=>Object.entries(J).map(x=>x.join('=')).join('; '),set:v=>{const a=String(v).split(';')[0],i=a.indexOf('='),k=a.slice(0,i);if(/expires=Thu, 01 Jan 1970/i.test(v)){delete J[k];return}J[k]=a.slice(i+1);if(/^_ga_[A-Z0-9]+$/.test(k))parent.postMessage({ses:J[k]},'*')}});
+window.dataLayer=[];function gtag(){dataLayer.push(arguments)}
+addEventListener('message',e=>{if(e.source!==parent||!e.data)return;const m=e.data;
+if(m.start&&!on&&/^G-[A-Z0-9]{4,20}$/.test(m.start.id)&&/^\d+\.\d+$/.test(m.start.cid)){on=1;J._ga='GA1.1.'+m.start.cid;if(typeof m.start.ses==='string'&&/^[\w.$-]{5,200}$/.test(m.start.ses))J['_ga_'+m.start.id.slice(2)]=m.start.ses;const u='https://yoichisugawara.github.io/brevet-planner/';
+gtag('consent','default',{ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied',analytics_storage:'granted'});
+gtag('js',new Date());gtag('set',{page_location:u,page_title:'brevet-planner',page_referrer:''});
+gtag('config',m.start.id,{send_page_view:false,allow_google_signals:false,allow_ad_personalization_signals:false,ignore_referrer:true,page_location:u,page_title:'brevet-planner',page_referrer:'',app_version:/^[\d.]{1,10}$/.test(m.start.ver)?m.start.ver:''});
+const s=document.createElement('script');s.async=true;s.src='https://www.googletagmanager.com/gtag/js?id='+m.start.id;document.head.append(s)}
+else if(on&&W.test(m.screen))gtag('event','page_view',{page_title:m.screen,page_location:'https://yoichisugawara.github.io/brevet-planner/'+m.screen});
+else if(on&&W.test(m.use))gtag('event','use_feature',{feature:m.use})})})()</script></head><body></body></html>
