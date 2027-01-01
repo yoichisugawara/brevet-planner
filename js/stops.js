@@ -1,7 +1,7 @@
 // 休憩場所の自動選び。距離か時間の目安ごとに、通過時刻と店の左右から候補を選ぶ(AIは使わない)
 export const CONV = /セブン|ファミリーマート|ファミマ|ローソン|ミニストップ|デイリー|セイコーマート|ポプラ|ニューデイズ|NewDays|コンビニ/i;
 export const DEF = { km: 40, h: 2.5, rest: 10, meal: true, mrest: 30, gap: 25 };
-const FOOD = ['牛丼', 'ファミレス', 'ファストフード', '食事'], fmt = m => m >= 60 ? `${Math.floor(m / 60)}時間${Math.round(m % 60) ? Math.round(m % 60) + '分' : ''}` : Math.round(m) + '分';
+const FOOD = ['牛丼', 'ファミレス', 'ファストフード', 'そば、うどん、ラーメン', '定食、カレー', 'カフェ', '食事'], fmt = m => m >= 60 ? `${Math.floor(m / 60)}時間${Math.round(m % 60) ? Math.round(m % 60) + '分' : ''}` : Math.round(m) + '分';
 export const lastMsg = (a, b, goal) => `${goal ? 'ゴールまでの' : 'この先'}${(b - a).toFixed(0)}km、コンビニがありません`;
 const sideOf = n => /左/.test(n) ? '左' : /右/.test(n) ? '右' : '';
 /**

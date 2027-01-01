@@ -63,20 +63,20 @@ export async function radarFrames() {
 }
 
 // ---------- 店や駅の検索(OpenStreetMap)
-const GY = '(すき家|吉野家|松屋|なか卯)', FR = '(ガスト|サイゼリヤ|ジョイフル|デニーズ|ココス|COCO|ジョナサン|バーミヤン|ロイヤルホスト|ビッグボーイ|びっくりドンキー|夢庵|さわやか|和食さと)', FF = '(マクドナルド|モスバーガー|ケンタッキー|ロッテリア|ミスタードーナツ|バーガーキング|フレッシュネス|丸亀製麺|はなまるうどん)';
+const fqq = r => `nwr[amenity~"^(fast_food|restaurant|cafe)$"][name~"${r}",i]`, fq = (k, on) => ({ k, fq: SP.FQ[k], q: [fqq(SP.FQ[k])], on, type: '食事', t: g => /^(fast_food|restaurant|cafe)$/.test(g.amenity || '') && new RegExp(SP.FQ[k], 'i').test(g.name || '') });
 // ジャンルの色(白い文字が読める濃さ)
-export const COL = { コンビニ: '#1E7B34', 牛丼: '#B8400B', ファミレス: '#8E1F45', ファストフード: '#876000', スーパー: '#00707A', 公衆トイレ: '#1B72B8', 道の駅: '#6F35A5', 自転車店: '#6B4A2F', 最寄り駅: '#3A4657', 'ホテル、宿': '#4A3FB5', 入浴施設: '#C2185B', 食事: '#B8400B', 補給: '#876000', トイレ: '#1B72B8', 駅: '#3A4657', 店: '#00707A', 仮眠: '#4A3FB5', 休憩: '#946200', 寄り道: '#B93A00', 離脱: '#8A2BC2', 景色: '#577000', その他: '#5B6675' };
+export const COL = { コンビニ: '#1E7B34', 牛丼: '#B8400B', ファミレス: '#8E1F45', ファストフード: '#876000', 'そば、うどん、ラーメン': '#9A3412', '定食、カレー': '#7C5200', カフェ: '#5D4037', スーパー: '#00707A', 公衆トイレ: '#1B72B8', 道の駅: '#6F35A5', 自転車店: '#6B4A2F', 最寄り駅: '#3A4657', 'ホテル、宿': '#4A3FB5', 入浴施設: '#C2185B', '快活CLUB、ネットカフェ': '#7A4B00', 食事: '#B8400B', 補給: '#876000', トイレ: '#1B72B8', 駅: '#3A4657', 店: '#00707A', 仮眠: '#4A3FB5', 休憩: '#946200', 寄り道: '#B93A00', 離脱: '#8A2BC2', 景色: '#577000', その他: '#5B6675' };
+const NC = '快活|自遊空間|まんが喫茶|漫画喫茶|マンガ喫茶|アプレシオ|ネットカフェ|コミックバスター';
 export const CATS = [
   { k: 'コンビニ', q: ['nwr[shop=convenience]'], on: 1, type: 'コンビニ', t: g => g.shop === 'convenience' },
-  { k: '牛丼', q: [`nwr[amenity~"fast_food|restaurant"][name~"${GY}"]`], on: 1, type: '食事', t: g => /すき家|吉野家|なか卯|(^|\s)松屋/.test(g.name || '') },
-  { k: 'ファミレス', q: [`nwr[amenity=restaurant][name~"${FR}"]`], type: '食事', t: g => new RegExp(FR).test(g.name || '') },
-  { k: 'ファストフード', q: [`nwr[amenity~"fast_food|restaurant|cafe"][name~"${FF}"]`], type: '食事', t: g => new RegExp(FF).test(g.name || '') },
+  fq('牛丼', 1), fq('ファミレス'), fq('ファストフード'), fq('そば、うどん、ラーメン'), fq('定食、カレー'), fq('カフェ'),
   { k: 'スーパー', q: ['nwr[shop=supermarket]'], type: '店', t: g => g.shop === 'supermarket' },
   { k: '公衆トイレ', q: ['nwr[amenity=toilets][access!=private][access!=customers]'], type: 'トイレ', t: g => g.amenity === 'toilets' },
   { k: '道の駅', q: ['nwr[name~"^道の駅"]'], on: 1, type: '道の駅', t: g => /^道の駅/.test(g.name || '') },
   { k: '自転車店', q: ['nwr[shop=bicycle]'], type: '店', t: g => g.shop === 'bicycle' },
   { k: '最寄り駅', q: ['nwr[railway~"^(station|halt)$"][station!=subway]'], type: '駅', r: 3000, t: g => /^(station|halt)$/.test(g.railway || '') },
   { k: 'ホテル、宿', q: ['nwr[tourism~"^(hotel|hostel|guest_house|motel)$"]'], type: '仮眠', r: 2000, t: g => /^(hotel|hostel|guest_house|motel)$/.test(g.tourism || '') },
+  { k: '快活CLUB、ネットカフェ', q: ['nwr[amenity=internet_cafe]', `nwr[name~"${NC}"]`], type: '仮眠', r: 2000, t: g => !g.shop && (g.amenity === 'internet_cafe' || new RegExp(NC).test(g.name || '')) },
   { k: '入浴施設', q: ['nwr[amenity=public_bath]'], type: '仮眠', r: 2000, t: g => g.amenity === 'public_bath' },
 ];
 // 有志が運営する公開サーバー。使う時間とメモリを小さく申告しないと、混雑時に504で断られる
@@ -90,12 +90,13 @@ export const setPace = v => { overpass.pace = v; };
 /** ルートを約5kmの四角に分け、25kmずつ調べる。失敗した区間は miss に入れて、残りは続ける */
 export async function searchPOI(p, trk, { ranges, have = [], radius, cats, onPart }) {
   const found = new Map(have.map(x => [x.id, x])), parts = [], miss = []; for (const [a, b] of ranges) { const n = Math.max(1, Math.ceil((b - a) / 25)); for (let i = 0; i < n; i++) parts.push([a + (b - a) * i / n, a + (b - a) * (i + 1) / n]); }
+  const fs = cats.filter(c => c.fq), ask = fs.length > 1 ? [...cats.filter(c => !c.fq), { q: [fqq(fs.map(c => c.fq).join('|'))] }] : cats; /* 飲食店は1回の問い合わせにまとめる(混んだサーバーで断られにくい) */
   const list = () => [...found.values()].sort((x, y) => x.km - y.km); let next = 0, done = 0, bad = 0, last;
   const one = async ([a, b]) => {
-    const n = Math.max(1, Math.ceil((b - a) / 5)), body = []; for (let i = 0; i < n; i++) { const L = trk.slice(a + (b - a) * i / n, a + (b - a) * (i + 1) / n); let s = 90, w = 180, e = -180, t = -90; for (const q of L) { s = Math.min(s, q[0]); t = Math.max(t, q[0]); w = Math.min(w, q[1]); e = Math.max(e, q[1]); } for (const c of cats) { const d = (Math.max(radius, c.r || 0) + 30) / 111000, dx = d / Math.cos(s * Math.PI / 180), bb = [s - d, w - dx, t + d, e + dx].map(x => x.toFixed(4)).join(); for (const q of c.q) body.push(`${q}(${bb});`); } }
+    const n = Math.max(1, Math.ceil((b - a) / 5)), body = []; for (let i = 0; i < n; i++) { const L = trk.slice(a + (b - a) * i / n, a + (b - a) * (i + 1) / n); let s = 90, w = 180, e = -180, t = -90; for (const q of L) { s = Math.min(s, q[0]); t = Math.max(t, q[0]); w = Math.min(w, q[1]); e = Math.max(e, q[1]); } for (const c of ask) { const d = (Math.max(radius, c.r || 0) + 30) / 111000, dx = d / Math.cos(s * Math.PI / 180), bb = [s - d, w - dx, t + d, e + dx].map(x => x.toFixed(4)).join(); for (const q of c.q) body.push(`${q}(${bb});`); } }
     const r = await overpass(`[out:json][timeout:25][maxsize:67108864];(${body.join('')});out center tags;`);
     for (const x of r.elements) { const lat = x.lat ?? x.center?.lat, lon = x.lon ?? x.center?.lon, g = x.tags || {}; if (lat == null) continue; const c = cats.find(c => c.t(g)); if (!c) continue; const lim = Math.max(radius, c.r || 0) / 1000 + 0.02, near = trk.nearest(lat, lon); if (!near) continue;
-      for (const h of near.all.filter(h => h.km >= a - 0.2 && h.km <= b + 0.2 && h.d <= lim)) { const nm = g.name || g.brand || g.operator || c.k, id = `${x.type}${x.id}@${Math.round(h.km)}`; if (found.has(id) || [...found.values()].some(f => f.name === nm && Math.abs(f.km - h.km) < 0.08)) continue;
+      for (const h of near.all.filter(h => h.km >= a - 0.2 && h.km <= b + 0.2 && h.d <= lim)) { const nm = String(g.name || g.brand || g.operator || c.k).normalize('NFKC').replace(/快活\s*(クラブ|CLUB)/i, '快活CLUB'), id = `${x.type}${x.id}@${Math.round(h.km)}`; if (found.has(id) || [...found.values()].some(f => f.name === nm && Math.abs(f.km - h.km) < 0.08)) continue;
         const br = trk.bearing(Math.max(0, h.km - 0.05), 0.1), c0 = trk.at(h.km), an = Math.atan2((lon - c0[1]) * Math.cos(lat * Math.PI / 180), lat - c0[0]) * 180 / Math.PI, side = ((an - br + 540) % 360) - 180 >= 0 ? '右' : '左';
         found.set(id, { id, km: h.km, d: h.d, side, name: String(nm).slice(0, 80) + (g.branch && !String(nm).includes(g.branch) ? ' ' + g.branch : ''), cat: c.k, type: c.type, lat, lon, oh: g.opening_hours || '' }); } }
   };
@@ -103,6 +104,10 @@ export async function searchPOI(p, trk, { ranges, have = [], radius, cats, onPar
   const OF = Promise.all(ranges.map(([a, b]) => SP.near(trk, radius / 1000 + .02, a, b))).then(x => x.flat()).catch(() => []); await Promise.all([work(), work(), work()]); const shops = await OF; miss.sort((x, y) => x[0] - y[0]); const M = []; for (const [a, b] of miss) { const m = M.at(-1); if (m && Math.abs(m[1] - a) < 0.01) m[1] = b; else M.push([a, b]); }
   return { list: SP.merge(list(), shops, { cats: cats.map(c => c.k), radius: radius / 1000 }), miss: M, error: last?.message };
 }
+/** 24時間営業と分かっているか */
+export const is24 = oh => /^(24\/7|((Mo-Su|PH)[, ]*)*00:00-24:00)$/.test((oh || '').trim());
+/** 営業時間を日本語に。「Mo-Fr 07:00-23:00」→「月〜金 7:00〜23:00」 */
+export const ohJa = oh => is24(oh) ? '24時間営業' : String(oh || '').replace(/\b(Mo|Tu|We|Th|Fr|Sa|Su|PH)\b/g, d => ({ Mo: '月', Tu: '火', We: '水', Th: '木', Fr: '金', Sa: '土', Su: '日', PH: '祝' })[d]).replace(/月-日\s*/g, '').replace(/,祝\s/g, '、祝 ').replace(/\b(off|closed)\b/g, '休み').replace(/\b0(\d:)/g, '$1').replace(/\s*-\s*/g, '〜').replace(/\s*;\s*/g, '、').replace(/,\s*/g, '、').trim();
 /** 営業時間。true=開いている false=閉まっている null=不明 */
 export function isOpen(oh, dateMs) {
   if (!oh) return null; const s = oh.trim(); if (/^24\s*\/\s*7$/.test(s)) return true; if (/[A-Z][a-z]{2} \d|week|SH|easter|sunrise|sunset|"/.test(s)) return null;
