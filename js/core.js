@@ -348,3 +348,15 @@ export function windAt(G, lat, lon, t) {
   return { ws: Math.hypot(u, v) / 10, wd: (Math.atan2(-u, -v) * 180 / Math.PI + 360) % 360 };
 }
 export const wxName = c => c == null ? '' : c <= 1 ? '晴れ' : c === 2 ? '晴れ時々くもり' : c <= 48 ? (c >= 45 ? '霧' : 'くもり') : c >= 95 ? '雷雨' : (c >= 71 && c <= 77) || c === 85 || c === 86 ? '雪' : '雨';
+
+// ---------- 同じ道を2回以上通るところ
+const LAP = new WeakMap();
+/** km の地点を通る回をすべて返す。[{ km, t, same }] 通るのが1回だけなら空。t は「行き」「帰り」か「1回目」…、same は km の回と同じ向きか */
+export function laps(trk, km) {
+  let M = LAP.get(trk); if (!M) LAP.set(trk, M = { at: new Map(), S: null });
+  const raw = k => { const c = trk.at(k), dir = x => trk.bearing(Math.max(0, x - .1), .2), b = dir(k), L = (trk.nearest(c[0], c[1])?.all || []).filter(x => x.d <= .06 && Math.abs(x.km - k) > 1.5).map(x => ({ km: x.km, cos: Math.cos(rad(dir(x.km) - b)) })).filter(x => Math.abs(x.cos) > .7); /* 交差しているだけの道は数えない */ return L.length ? [{ km: k, same: true }, ...L.map(x => ({ km: x.km, same: x.cos > 0 }))].sort((a, b) => a.km - b.km) : []; };
+  const id = Math.round(km * 20); if (M.at.has(id)) return M.at.get(id); const L = raw(km);
+  // 行き帰りと呼ぶのは、逆向きに2回通り、往復の部分が片道でルート全体の1割以上あるときだけ
+  if (L.length === 2 && L[0].same !== L[1].same) { M.S ||= (() => { const o = []; for (let k = .5; k < trk.total; k += 1) { const r = raw(k); if (r.length === 2 && r[0].same !== r[1].same && Math.abs(r[0].km - k) < 1e-9) o.push(r[0].km + r[1].km); } return o; })(); const s = L[0].km + L[1].km; if (M.S.filter(x => Math.abs(x - s) < 6).length >= trk.total * .1) { L[0].t = '行き'; L[1].t = '帰り'; } }
+  L.forEach((x, i) => x.t ||= `${i + 1}回目`); M.at.set(id, L); return L;
+}
