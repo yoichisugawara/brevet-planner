@@ -1,3 +1,4 @@
+import { laps } from './core.js';
 // 地図。標準は OpenFreeMap、切り替えで地理院。キーがあれば MapTiler と Google
 import { MAP_CACHE } from './services.js';
 const OFM = 'https://tiles.openfreemap.org/styles/liberty', GSI = '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>', JMA = '<a href="https://www.jma.go.jp/bosai/kaikotan/" target="_blank" rel="noopener">気象庁</a>';
@@ -36,14 +37,24 @@ export class RouteMap {
   async setBase(base, keys = {}) { if (this.base === base) return; this.base = base; const n = this.n = (this.n || 0) + 1; let s; try { s = await style(base, keys); } catch (e) { if (n !== this.n) return; this.onError?.(e); if (base === 'ofm') return; this.base = null; return this.setBase('ofm', keys); } if (n === this.n) { this.map.setStyle(s, { diff: false }); this.gattr(); } }
   async gattr() { let g = this.el.querySelector('.gattr'); if (this.base !== 'google' || !gs) { g?.remove(); return; } if (!g) { g = document.createElement('div'); g.className = 'gattr'; this.el.append(g); } const b = this.map.getBounds(), z = Math.max(0, Math.round(this.map.getZoom())); try { const j = await (await fetch(`https://tile.googleapis.com/tile/v1/viewport?session=${encodeURIComponent(gs.s)}&key=${encodeURIComponent(gs.key)}&zoom=${z}&north=${b.getNorth()}&south=${b.getSouth()}&east=${b.getEast()}&west=${b.getWest()}`)).json(); g.textContent = 'Google Maps　' + (j.copyright || ''); } catch { g.textContent = 'Google Maps'; } }
   draw() {
-    const m = this.map; if (!m.getSource('route')) { m.addSource('route', { type: 'geojson', data: this.data.route }); m.addSource('alt', { type: 'geojson', data: this.data.alt }); m.addLayer({ id: 'r0', type: 'line', source: 'route', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#fff', 'line-width': 9 } }); m.addLayer({ id: 'r1', type: 'line', source: 'route', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': ['get', 'c'], 'line-width': 4.5 } }); m.addLayer({ id: 'a1', type: 'line', source: 'alt', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#8A2BC2', 'line-width': 5, 'line-dasharray': [1.6, 1.2] } });
+    const m = this.map; if (!m.getSource('route')) { m.addSource('route', { type: 'geojson', data: this.data.route }); m.addSource('alt', { type: 'geojson', data: this.data.alt }); const zw = (a, b) => ['interpolate', ['linear'], ['zoom'], 7.5, a, 11, b], ly = (id, k, color, w) => m.addLayer({ id, type: 'line', source: 'route', filter: ['==', ['get', 'k'], k], layout: { 'line-join': 'round', 'line-cap': 'round', 'line-sort-key': ['coalesce', ['get', 'p'], 0] }, paint: { 'line-color': color, 'line-width': w, 'line-offset': zw(['*', ['get', 'o'], 8], ['*', ['get', 'o'], 11.5]) } });
+      // 外側から、白い縁、天気の帯、白い線、風の色。強い風の所は芯を太くする
+      ly('rn', 'n', '#151A3D', zw(18, 25)); ly('rb0', 's', '#fff', zw(13, 19)); ly('rb', 's', ['get', 'c'], zw(11, 16)); ly('r0', 'c', '#fff', zw(['get', 'w0'], ['get', 'w1'])); ly('r1', 'c', ['get', 'c'], zw(['*', ['get', 'w'], .75], ['get', 'w'])); m.addLayer({ id: 'a1', type: 'line', source: 'alt', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#8A2BC2', 'line-width': 5, 'line-dasharray': [1.6, 1.2] } });
       WB.forEach((x, i) => { for (const [k, c] of [...Object.entries(LC), ['', '#33415C']]) if (!m.hasImage(`w${k}${i}`)) m.addImage(`w${k}${i}`, wpic(x, c, !!k), { pixelRatio: 2 }); });
       const sy = (id, op, before) => { m.addSource(id, { type: 'geojson', data: this.data[id] }); m.addLayer({ id, type: 'symbol', source: id, layout: { 'icon-image': ['get', 'i'], 'icon-rotate': ['get', 'r'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-padding': 0 }, paint: { 'icon-opacity': op, 'icon-opacity-transition': { duration: 0 } } }, before); }; sy('wf', .42, 'r0'); sy('wb', 1); }
     this.setRadar(this.radar);
   }
   /** w = { runs: 何kmごとか→風の区間, at: km→風 }。拡大すると細かい区間で色を分ける */
   setRoute(trk, w, a = 0, b = trk?.total) { this.rt = { trk, w, a, b }; this.fine = null; this.winds(); }
-  paint() { const { trk, w, a, b } = this.rt, runs = this.runs = w?.runs(this.fine); this.data.route = fc(!trk ? [] : runs?.some(r => r.t) ? runs.filter(r => r.b > a && r.a < b).map(r => line(trk.slice(Math.max(a, r.a), Math.min(b, r.b)), { c: LC[r.t] || '#1746A2' })) : [line(trk.slice(a, b), { c: '#1746A2' })]); this.map.getSource('route')?.setData(this.data.route); }
+  paint() {
+    const { trk, w, a, b } = this.rt, F = [], runs = this.runs = w?.runs(this.fine), wx = runs?.some(r => r.t), cut = (r, f) => { const s = Math.max(a, r.a), e = Math.min(b, r.b); if (e > s) for (const [x, y, o] of split(s, e)) f(trk.slice(x, y), o); };
+    // 往復で同じ道を通る所は、行きと帰りの線を進む向きの左へずらして、両方見えるようにする
+    const N = trk ? Math.ceil(trk.total) : 0, two = wx ? Array.from({ length: N }, (_, i) => laps(trk, Math.min(trk.total, i + .5)).some(l => !l.same && l.km >= a && l.km <= b) ? -1 : 0) : []; for (let i = 1; i < N - 1; i++) if (two[i - 1] === two[i + 1]) two[i] = two[i - 1];
+    const split = (s, e) => { const o = []; for (let k = s; k < e - 1e-6;) { const v = two[Math.min(N - 1, Math.floor(k + 1e-6))] || 0; let q = Math.floor(k + 1e-6) + 1; while (q < e && (two[Math.min(N - 1, q)] || 0) === v) q++; o.push([k, Math.min(e, q), v]); k = q; } return o; };
+    if (!trk) { /* 線なし */ } else if (!wx) F.push(line(trk.slice(a, b), { k: 'c', c: '#1746A2', o: 0, w: 4.5, w0: 9, w1: 9 }));
+    else { for (const r of w.nights()) cut(r, (L, o) => F.push(line(L, { k: 'n', o }))); const O = Object.keys(w.sky); for (const r of w.skies(this.fine)) if (r.t) cut(r, (L, o) => F.push(line(L, { k: 's', c: w.sky[r.t], o, p: O.indexOf(r.t) }))); for (const r of w.cores(this.fine)) cut(r, (L, o) => { const W = r.s ? 7 : 4; F.push(line(L, { k: 'c', c: LC[r.t] || '#1746A2', o, w: W, w0: W * .75 + 2.2, w1: W + 3, p: r.s ? 1 : 0 })); }); }
+    this.data.route = fc(F); this.map.getSource('route')?.setData(this.data.route);
+  }
   /** ルート横の矢印を、いまの縮尺と範囲で置き直す。画面の上でほぼ同じ間隔なので、拡大するほど増える */
   winds() {
     if (!this.rt) return; const m = this.map, z = m.getZoom(), st = z >= 12 ? 1 : z >= 10.5 ? 2.5 : 5; if (this.fine !== st && (this.fine == null || this.rt.w)) { this.fine = st; this.paint(); } this.field();

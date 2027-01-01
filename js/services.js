@@ -1,5 +1,5 @@
 // 外のサービスとのやり取り。キーは端末の中にだけ保存し、計画ファイルには入れない
-import * as SP from './shops.js'; import { Track, dist, wxAt, relWind, simplify, pathLen, timeAt } from './core.js';
+import * as SP from './shops.js'; import { Track, dist, wxAt, relWind, simplify, pathLen, timeAt, wxName, rideMin } from './core.js';
 const J = async (u, o = {}, ms = 25000) => { const c = new AbortController(), t = setTimeout(() => c.abort(), ms); try { const r = await fetch(u, { ...o, signal: c.signal, referrerPolicy: 'strict-origin-when-cross-origin' }); let j = null; try { j = await r.json(); } catch { } if (!r.ok) { const e = new Error(j?.reason || j?.message || j?.error?.message || `通信エラー ${r.status}`); e.status = r.status; throw e; } return j; } catch (e) { if (e.name === 'AbortError') throw new Error('応答がありませんでした。時間をおいて試してください。'); if (e instanceof TypeError) throw new Error(navigator.onLine === false ? '圏外のため取得できません。' : 'つながりませんでした。時間をおいて試してください。'); throw e; } finally { clearTimeout(t); } };
 
 // ---------- 天気
@@ -48,6 +48,27 @@ export function windRuns(p, trk, rows, step = 5) {
   if (!p.weather) return []; const n = Math.max(1, Math.round(p.total / step)), o = [];
   for (let i = 0; i < n; i++) { const a = p.total * i / n, b = p.total * (i + 1) / n, m = (a + b) / 2, w = wxAt(p, m, timeAt(p, rows, m)); const t = w ? relWind(trk.bearing(m - step / 2, step), w.wd) : null; const l = o.at(-1); if (l && l.t === t) { l.b = b; l.s += w ? w.ws : 0; l.n++; } else o.push({ a, b, t, s: w ? w.ws : 0, n: 1 }); }
   return o.map(x => ({ a: x.a, b: x.b, t: x.t, v: x.s / x.n }));
+}
+
+/** 天気の帯の種類。雨は1時間の雨量で3段階 */
+export const SKY = { 晴れ: '#FFD23F', くもり: '#BFC5CE', 弱い雨: '#8CC4FF', 雨: '#2E7BEF', 強めの雨: '#1438B8', 雪: '#F48FC0' };
+export function skyOf(w) { if (!w) return null; const c = w.code, r = w.rain || 0, n = wxName(c); if (n === '雪') return '雪'; if (n === '雷雨') return '強めの雨'; if (n === '雨' || r >= .1) return r >= 3 ? '強めの雨' : r >= 1 ? '雨' : '弱い雨'; return c == null ? null : c <= 2 ? '晴れ' : 'くもり'; }
+const WET = ['弱い雨', '雨', '強めの雨', '雪'];
+/** 走りにくい風。向かい風は5m/s、ほかの向きは8m/sから */
+export const isStrong = (w, t) => !!w && w.ws >= (t === '向かい風' ? 5 : 8);
+/** 通過時刻の天気。隣り合う同じ天気はまとめる */
+export function skyRuns(p, rows, step = 2.5) { if (!p.weather) return []; const n = Math.max(1, Math.round(p.total / step)), o = []; for (let i = 0; i < n; i++) { const a = p.total * i / n, b = p.total * (i + 1) / n, m = (a + b) / 2, t = skyOf(wxAt(p, m, timeAt(p, rows, m))), l = o.at(-1); if (l && l.t === t) l.b = b; else o.push({ a, b, t }); } return o; }
+/** 線の芯。風の向きと、強い風かどうかで分ける */
+export function coreRuns(p, trk, rows, step = 5) { const o = []; for (const r of windRuns(p, trk, rows, step)) { const n = Math.max(1, Math.round((r.b - r.a) / step)); for (let i = 0; i < n; i++) { const a = r.a + (r.b - r.a) * i / n, b = r.a + (r.b - r.a) * (i + 1) / n, m = (a + b) / 2, s = isStrong(wxAt(p, m, timeAt(p, rows, m)), r.t), l = o.at(-1); if (l && l.t === r.t && l.s === s) l.b = b; else o.push({ a, b, t: r.t, s }); } } return o; }
+/** 雨(雪)の区間、強い風の区間、両方の区間。[{ a, b, ta, tb, wet, wind, rain, pop, ws, dirs, lo, hi, sky }] */
+export function roughParts(p, trk, rows, nights = []) {
+  if (!p.weather) return null; const n = Math.max(1, Math.round(p.total)), L = Array.from({ length: n }, (_, i) => { const a = p.total * i / n, b = p.total * (i + 1) / n, m = (a + b) / 2, w = wxAt(p, m, timeAt(p, rows, m)), t = w && relWind(trk.bearing(Math.max(0, m - 2.5), 5), w.wd), s = skyOf(w); return { a, b, w, t, s, wet: WET.includes(s), wind: isStrong(w, t), min: rideMin(p, a, b), dark: nights.some(r => m >= r.a && m < r.b) }; });
+  // 道の曲がりで細かく切れないように、5km未満の途切れはつなぎ、3km未満だけの強い風は外す
+  const runs = k => { const o = []; for (const [i, x] of L.entries()) { const l = o.at(-1); if (l && l.v === x[k]) l.j = i; else o.push({ v: x[k], i, j: i }); } return o; }, set = (k, r, v) => { for (let i = r.i; i <= r.j; i++) if (L[i].w) L[i][k] = v; };
+  for (const k of ['wet', 'wind']) runs(k).forEach((r, i, R) => { if (!r.v && i && i < R.length - 1 && r.j - r.i + 1 < 5) set(k, r, true); }); runs('wind').forEach(r => { if (r.v && r.j - r.i + 1 < 3) set('wind', r, false); });
+  const o = []; for (const x of L) { const l = o.at(-1), k = `${x.wet}${x.wind}`; if (l && l.k === k) { l.b = x.b; l.x.push(x); } else o.push({ k, a: x.a, b: x.b, wet: x.wet, wind: x.wind, x: [x] }); }
+  const sum = x => { const W = x.map(y => y.w).filter(Boolean), f = (g, k) => W.length ? Math[g](...W.map(y => y[k] ?? 0)) : null, D = {}; for (const y of x) if (y.w) D[y.t] = Math.max(D[y.t] || 0, y.w.ws); const S = x.map(y => y.s).filter(s => WET.includes(s)).sort((p, q) => WET.indexOf(q) - WET.indexOf(p)); return { rain: f('max', 'rain'), pop: f('max', 'pop'), ws: f('max', 'ws'), lo: f('min', 'temp'), hi: f('max', 'temp'), dirs: Object.entries(D).sort((p, q) => q[1] - p[1]), sky: S[0] || '', none: x.filter(y => !y.w).length }; };
+  const tot = f => L.filter(f).reduce((s, x) => ({ km: s.km + x.b - x.a, min: s.min + x.min }), { km: 0, min: 0 }), wet = tot(x => x.wet), wind = tot(x => x.wind); return { list: o.filter(x => x.wet || x.wind).map(({ x, k, ...r }) => ({ ...r, ...sum(x), min: x.reduce((s, y) => s + y.min, 0), dark: x.some(y => y.dark), ta: timeAt(p, rows, r.a), tb: r.b >= p.total - .01 ? rows.at(-1).arr : timeAt(p, rows, r.b) })), all: sum(L), wet, wind, wetDark: tot(x => x.wet && x.dark), sky: WET.map(s => [s, tot(x => x.s === s)]).filter(([, v]) => v.km) };
 }
 
 // ---------- 雨雲(気象庁)
