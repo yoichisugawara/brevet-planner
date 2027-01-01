@@ -9,7 +9,7 @@ export function dist(a, b) {
 export const uid = () => Math.random().toString(36).slice(2, 10);
 
 // ---------- 種別
-export const TYPES = ['スタート', 'レシート', 'フォト', '有人', 'ゴール', '休憩', '仮眠', '食事', '補給', 'コンビニ', 'トイレ', '寄り道', '景色', '駅', '道の駅', '店', 'その他'];
+export const TYPES = ['スタート', 'レシート', 'フォト', '有人', 'ゴール', '休憩', '仮眠', '食事', '補給', 'コンビニ', 'トイレ', '寄り道', '離脱', '景色', '駅', '道の駅', '店', 'その他'];
 export const isControl = t => ['スタート', 'レシート', 'フォト', '有人', 'ゴール'].includes(t);
 
 // ---------- GPX
@@ -125,15 +125,20 @@ export function splitSeg(p, km) { const i = p.segs.findIndex(s => km < s.to - 0.
 /** a→b の走行時間(分) */
 export function rideMin(p, a, b, factor = 1) { let t = 0, x = 0; for (const s of p.segs) { const lo = Math.max(a, x), hi = Math.min(b, s.to); if (hi > lo) t += (hi - lo) / (s.v * factor) * 60; x = s.to; } return t; }
 const extraMin = (p, q, f = 1) => (q.extra || 0) / (speedAt(p, q.km) * f) * 60;
-export const refTime = (p, km) => p.start + km / p.ref * 60;
+/** その距離の制限時刻(仮想クローズ)。正規の距離で決まり、寄り道では動かない */
+export const closeAt = (p, km) => p.start + Math.min(closeMin(km), goalLimit(p.total));
+/** 地点の休む時間。離脱ポイントは、立ち寄り先の合計 */
+export const restOf = q => q.stops ? q.stops.reduce((s, x) => s + (x.rest || 0), 0) : q.rest || 0;
 
 /**
  * 通過予定。ride があれば実績と遅れを反映する。
- * 返り値の各行: arr 到着, dep 出発, lim 制限, left 制限までの余裕, sav 貯金, plan 当初の到着
+ * 返り値の各行: arr 到着, dep 出発, lim 制限, left 制限までの余裕, vlim 仮想クローズを含む制限(ref なら参考), sav 貯金(vlim までの余裕),
+ * km 正規の距離, act 寄り道込みで実際に走る距離(サイコンの表示)
+ * 離脱ポイントの行には outs [{s, arr, dep, act}] と back {t, act, sav} が付く。arr は離れる時刻、dep は戻る時刻
  */
 export function compute(p, opt = {}) {
   const useRide = opt.ride && p.ride, f = opt.factor || 1, cut = opt.cutRest || {}, rows = [];
-  let t = p.start, km = 0;
+  let t = p.start, km = 0, add = 0;
   const act = useRide ? p.ride.log || {} : {}, delays = useRide ? [...(p.ride.delays || [])] : [];
   const lastKm = useRide ? Math.max(-1, ...p.points.filter(q => act[q.id]).map(q => q.km)) : -1;
   for (const q of p.points) {
@@ -141,15 +146,22 @@ export function compute(p, opt = {}) {
     let arr = t + rideMin(p, km, q.km, ff);
     for (const d of delays) if (d.km >= km && d.km < q.km + 1e-6 && !d._ && !(act[q.id])) { arr += d.min; }
     const a = act[q.id]; if (a && a.arr != null) arr = a.arr;
-    const rest = cut[q.id] != null ? cut[q.id] : (q.rest || 0), ex = extraMin(p, q, ff);
+    const rest0 = restOf(q), rest = cut[q.id] != null ? cut[q.id] : rest0, ex = extraMin(p, q, ff);
     let dep = arr + rest + ex; if (a && a.dep != null) dep = a.dep;
     const lim = q.lim ?? null;
-    rows.push({ q, km: q.km, arr, dep, rest, ex, lim, left: lim == null ? null : lim - Math.round(arr), sav: Math.round(refTime(p, q.km)) - Math.round(arr), done: !!(a && a.arr != null) });
-    t = dep; km = q.km;
+    const vlim = lim ?? (q.type === 'スタート' ? null : q.type === 'ゴール' ? p.start + goalLimit(p.total) : closeAt(p, q.km)), sv = m => vlim == null ? null : vlim - Math.round(m);
+    const r = { q, km: q.km, act: q.km + add, arr, dep, rest, ex, lim, left: lim == null ? null : lim - Math.round(arr), vlim, ref: lim == null, sav: sv(arr), done: !!(a && a.arr != null) };
+    add += q.extra || 0;
+    if (q.stops) { const v = speedAt(p, q.km) * ff, k = rest0 ? rest / rest0 : 0; let m = arr, d = r.act; r.outs = q.stops.map((s, i) => { m += q.legs[i] / v * 60; d += q.legs[i]; const o = { s, arr: m, act: d, rest: (s.rest || 0) * k, sav: sv(m) }; m += o.rest; o.dep = m; return o; }); r.back = { t: dep, act: q.km + add, sav: sv(dep) }; }
+    rows.push(r); t = dep; km = q.km;
   }
   return rows;
 }
 export function timeAt(p, rows, km) { let r = null; for (const x of rows) if (x.km <= km + 1e-6) r = x; return r ? r.dep + rideMin(p, r.km, km) : p.start + rideMin(p, 0, km); }
+/** 正規の距離 km の地点に着く時刻。その地点での休憩は含めない */
+export function arrAt(p, rows, km) { let r = null; for (const x of rows) { if (Math.abs(x.km - km) < 1e-6) return x.arr; if (x.km < km) r = x; } return r ? r.dep + rideMin(p, r.km, km) : p.start; }
+/** 正規の距離 km が、寄り道込みで何kmになるか(サイコンの表示)。incl なら、そこが離脱ポイントのとき戻ったあとの距離 */
+export const actAt = (p, km, incl = false) => km + p.points.reduce((s, q) => s + (q.extra && (q.km < km - 1e-6 || incl && q.km <= km + 1e-6) ? q.extra : 0), 0);
 export const extraTotal = p => p.points.reduce((s, q) => s + (q.extra || 0), 0);
 
 /** 走行中の助言。margin 分の余裕を次以降の全制限で確保するための速度倍率と休憩の削り方 */
@@ -274,7 +286,19 @@ export function setTotal(p, total) { const k = p.total ? total / p.total : 1; if
 export function shiftStart(p, t) { const d = t - p.start; p.start = t; p.points.forEach(q => { if (q.lim != null) q.lim += d; if (q.open != null) q.open += d; }); }
 export function autoLimit(p, q) { q.lim = q.type === 'ゴール' ? p.start + goalLimit(p.total) : p.start + closeMin(q.km); q.limSrc = '計算'; delete q.limWarn; }
 
-// ---------- 寄り道とルート変更
+// ---------- 離脱ポイントと立ち寄り先。ルートを離れたら、必ず同じ地点に戻る
+const r2 = v => Math.round(v * 100) / 100;
+/** ends: [離脱地点, 立ち寄り先...], legs: 各区間のkm(最後は戻り), path: 往復の線 */
+export function setOut(q, { legs, path }) { q.legs = legs.map(r2); q.extra = r2(q.legs.reduce((a, b) => a + b, 0)); q.path = path; return q; }
+export const newOut = (km, stops, r, o = {}) => setOut({ id: uid(), km, name: '離脱ポイント', type: '離脱', rest: 0, memo: '', ...o, stops }, r);
+/** 道が分からないときの見積もり。直線の1.3倍 */
+export function guessOut(c, stops) { const P = [c, ...stops.map(s => [s.lat, s.lon]), c]; return { legs: P.slice(1).map((x, i) => Math.max(.05, dist(P[i], x) * 1.3)), path: P.map(x => [x[0], x[1], null]), guess: true }; }
+/** 以前の形(地点そのものに往復の道が付いている)を、離脱ポイントと立ち寄り先に直す。時刻と距離は変わらない */
+export function modern(p) {
+  p.points = p.points.map(q => { if (q.stops || !q.path || !(q.extra > 0) || isControl(q.type)) return q; const { id, km, name, type, rest, memo, lat, lon, src, path, extra } = q, s = { id: uid(), name, type, rest: rest || 0, memo: memo || '' }; if (lat != null) { s.lat = lat; s.lon = lon; } if (src) s.src = src; return { id, km, name: '離脱ポイント', type: '離脱', rest: 0, memo: '', stops: [s], legs: [extra / 2, extra / 2], extra, path }; });
+  return p;
+}
+// ---------- ルート変更
 export const pathLen = pts => pts.slice(1).reduce((s, q, i) => s + dist(pts[i], q), 0);
 /** a〜b km の線を newPts に置き換える。ほかの地点の距離も合わせて動かす */
 export function replaceSection(p, trk, a, b, newPts) {
@@ -290,8 +314,9 @@ export function fillEle(pts) { if (!pts.some(q => q[2] != null)) return; let i =
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c])).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
 export function toGPX(p, trk, { detour = true, controls = true, rests = true, shops = true } = {}) {
   const f = q => `lat="${q[0].toFixed(6)}" lon="${q[1].toFixed(6)}"`, rows = compute(p);
-  const want = q => isControl(q.type) ? controls : ['休憩', '仮眠', '寄り道', '食事', '補給', '景色'].includes(q.type) ? rests : shops;
-  const w = rows.filter(r => want(r.q)).map(r => { const c = r.q.lat != null ? [r.q.lat, r.q.lon] : trk.at(r.km); return `<wpt ${f(c)}><name>${esc(r.q.name)}</name><desc>${esc(`${r.km.toFixed(1)}km 予定${hm(r.arr)}${r.lim != null ? ` 制限${hm(r.lim)}` : ''}${r.q.memo ? ' ' + r.q.memo : ''}`)}</desc><type>${esc(r.q.type)}</type></wpt>`; });
+  const want = q => isControl(q.type) ? controls : ['休憩', '仮眠', '寄り道', '離脱', '食事', '補給', '景色'].includes(q.type) ? rests : shops;
+  const wp = (c, name, desc, type) => `<wpt ${f(c)}><name>${esc(name)}</name><desc>${esc(desc)}</desc><type>${esc(type)}</type></wpt>`, far = r => Math.abs(r.act - r.km) > .049;
+  const w = rows.filter(r => want(r.q)).flatMap(r => { const q = r.q, d = detour ? r.act : r.km, c = q.lat != null ? [q.lat, q.lon] : trk.at(r.km); return [wp(c, q.name, `${d.toFixed(1)}km${detour && far(r) ? `（正規${r.km.toFixed(1)}km）` : ''} 予定${hm(r.arr)}${r.lim != null ? ` 制限${hm(r.lim)}` : ''}${r.back ? ` ${hm(r.back.t)}にここへ戻る` : ''}${q.memo ? ' ' + q.memo : ''}`, q.type), ...(r.outs || []).filter(o => o.s.lat != null).map(o => wp([o.s.lat, o.s.lon], o.s.name, `${detour ? o.act.toFixed(1) + 'km ' : ''}予定${hm(o.arr)}${o.s.memo ? ' ' + o.s.memo : ''}`, o.s.type))]; });
   let pts = [], at = 0; const ds = detour ? p.points.filter(q => q.path && q.path.length > 1).sort((a, b) => a.km - b.km) : [];
   for (const q of ds) { pts.push(...trk.slice(at, q.km), ...q.path); at = q.km; } pts.push(...trk.slice(at, trk.total));
   pts = pts.filter((q, i) => !i || q[0] !== pts[i - 1][0] || q[1] !== pts[i - 1][1]);
@@ -311,13 +336,14 @@ export function fromShare(text) {
   if (o?.kind !== FILE_KIND || !o.line) throw new Error('このアプリの計画ファイルではありません。');
   const p = newPlan(S(o.name) || '受け取った計画'); p.track = unpackLine(o.line); if (p.track.length < 2) throw new Error('ルートが入っていません。');
   p.id = /^[a-z0-9]{4,16}$/.test(o.id) ? o.id : uid(); p.total = F(o.total, 0.1, 5000, new Track(p.track).raw); p.start = F(o.start, 0, 1440, 360); p.ref = F(o.ref, 3, 60, 15); p.date = /^\d{4}-\d{2}-\d{2}$/.test(o.date) ? o.date : null; p.updated = F(o.updated, 0, 1e14, Date.now());
-  p.points = (o.points || []).slice(0, 2000).map(q => { const r = { id: /^[a-z0-9]{4,16}$/.test(q.id) ? q.id : uid(), km: F(q.km, 0, 5000, 0), name: S(q.name), type: S(q.type, 12) || 'その他', rest: F(q.rest, 0, 2880, 0), memo: S(q.memo, 1000) }; for (const k of ['lim', 'open', 'limWarn']) { const v = F(q[k], -1440, 30000); if (v != null) r[k] = v; } if (q.limSrc) r.limSrc = S(q.limSrc, 10); if (q.cue) r.cue = true; if (F(q.lat, -90, 90) != null && F(q.lon, -180, 180) != null) { r.lat = q.lat; r.lon = q.lon; } if (F(q.extra, 0, 500)) r.extra = q.extra; if (q.path?.s) r.path = unpackLine(q.path); return r; });
+  p.points = (o.points || []).slice(0, 2000).map(q => { const r = { id: /^[a-z0-9]{4,16}$/.test(q.id) ? q.id : uid(), km: F(q.km, 0, 5000, 0), name: S(q.name), type: S(q.type, 12) || 'その他', rest: F(q.rest, 0, 2880, 0), memo: S(q.memo, 1000) }; for (const k of ['lim', 'open', 'limWarn']) { const v = F(q[k], -1440, 30000); if (v != null) r[k] = v; } if (q.limSrc) r.limSrc = S(q.limSrc, 10); if (q.cue) r.cue = true; if (F(q.lat, -90, 90) != null && F(q.lon, -180, 180) != null) { r.lat = q.lat; r.lon = q.lon; } if (F(q.extra, 0, 500)) r.extra = q.extra; if (q.path?.s) r.path = unpackLine(q.path);
+    if (Array.isArray(q.stops) && q.stops.length && Array.isArray(q.legs) && r.path) { r.stops = q.stops.slice(0, 30).map(x => { const y = { id: /^[a-z0-9]{4,16}$/.test(x?.id) ? x.id : uid(), name: S(x?.name) || '立ち寄り先', type: S(x?.type, 12) || '寄り道', rest: F(x?.rest, 0, 2880, 0), memo: S(x?.memo, 1000) }; if (F(x?.lat, -90, 90) != null && F(x?.lon, -180, 180) != null) { y.lat = x.lat; y.lon = x.lon; } return y; }); r.rest = 0; r.extra = F(q.extra, 0, 500, 0); r.legs = r.stops.map((_, i) => F(q.legs[i], 0, 500, 0)); r.legs.push(Math.max(0, r.extra - r.legs.reduce((a, b) => a + b, 0))); if (Array.isArray(q.via)) r.via = r.legs.map((_, i) => (Array.isArray(q.via[i]) ? q.via[i] : []).slice(0, 30).filter(c => Array.isArray(c) && F(c[0], -90, 90) != null && F(c[1], -180, 180) != null).map(c => [c[0], c[1]])); } return r; });
   p.segs = (o.segs || []).slice(0, 500).map(s => ({ to: F(s.to, 0, 5000, 0), v: F(s.v, 1, 60, p.ref) }));
   p.cues = (o.cues || []).slice(0, 3000).map(c => ({ km: F(c.km, 0, 5000, 0), name: S(c.name), dir: S(c.dir, 40), road: S(c.road, 60), info: S(c.info, 500) }));
   p.trains = (o.trains || []).slice(0, 300).map(t => ({ id: uid(), km: F(t.km, 0, 5000, 0), st: S(t.st, 60), dep: S(t.dep, 8), arr: S(t.arr, 8), to: S(t.to, 60), fare: S(t.fare, 20), memo: S(t.memo) }));
   if (o.ride) { p.ride = { log: {}, delays: (o.ride.delays || []).slice(0, 200).map(d => ({ km: F(d.km, 0, 5000, 0), min: F(d.min, -2880, 2880, 0), why: S(d.why, 60) })) }; for (const [k, v] of Object.entries(o.ride.log || {})) if (/^[a-z0-9]{4,16}$/.test(k)) { const a = F(v.arr, 0, 30000), d = F(v.dep, 0, 30000); p.ride.log[k] = { ...(a != null && { arr: a }), ...(d != null && { dep: d }) }; } }
   if (o.weather?.at && Array.isArray(o.weather.pts)) p.weather = { at: F(o.weather.at, 0, 1e14, 0), src: S(o.weather.src, 40), pts: o.weather.pts.slice(0, 200).map(w => ({ km: F(w.km, 0, 5000, 0), t0: F(w.t0, -1e5, 1e6, 0), h: (w.h || []).slice(0, 400).map(x => Array.isArray(x) ? x.slice(0, 6).map(v => F(v, -1000, 1000)) : null) })) };
-  if (o.done) p.done = { speed: !!o.done.speed, rest: !!o.done.rest }; ensureEnds(p); normSegs(p); return p;
+  if (o.done) p.done = { speed: !!o.done.speed, rest: !!o.done.rest }; ensureEnds(p); normSegs(p); return modern(p);
 }
 
 // ---------- 天気(h[i] = [気温, 降水確率, 降水量, 天気コード, 風速, 風向]。t0 は最初の時刻の分)

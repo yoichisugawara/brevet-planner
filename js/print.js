@@ -1,28 +1,48 @@
 // 名刺カードと縦長PDF。文字の抜けを防ぐため、画像にしてPDFへ入れる(寸法はmmどおり)
-import { compute, hm, isControl, dur, sgn, wxAt, wxName, relWind, speedAt } from './core.js';
+import { compute, actAt, hm, isControl, sgn, wxAt, wxName, relWind } from './core.js';
 const FONT = "'BIZ UDPGothic','Hiragino Sans','Hiragino Kaku Gothic ProN','Yu Gothic UI','Meiryo','Noto Sans JP',sans-serif";
 export const PAPER = { tall: { name: '縦長カード（A4横向き）', W: 297, H: 210, cols: 5, rows: 2, w: 55, h: 91, mx: 11, my: 14 }, wide: { name: '横長カード（A4縦向き）', W: 210, H: 297, cols: 2, rows: 5, w: 91, h: 55, mx: 14, my: 11 } };
-export const defOpt = () => ({ paper: 'tall', type: true, lim: true, rest: true, memo: false, wx: false, sav: false, cues: false, spare: true, overlap: true, trains: false, cut: true, dx: 0, dy: 0, per: 0, shops: true });
-/** 印刷する行を作る */
+export const defOpt = () => ({ paper: 'tall', type: true, lim: true, vl: true, rest: true, memo: false, wx: false, sav: false, cues: false, spare: true, overlap: true, trains: false, cut: true, dx: 0, dy: 0, per: 0, shops: true });
+/**
+ * 印刷する行を作る。km は寄り道込みの実走距離(サイコンの表示)。
+ * off: 寄り道のあとのチェックとゴールに添える {km: 正規の距離, lim}。blk: 離脱から復帰までのまとまり(a 始め, m 途中, z 終わり)
+ */
 export function lines(p, trk, o) {
-  const rows = compute(p).filter(r => o.shops || isControl(r.q.type) || r.rest || r.q.extra);
-  const L = rows.map(r => { const ex = []; if (o.rest && r.rest) ex.push('休' + r.rest + '分'); if (r.q.extra) ex.push(`往復${r.q.extra.toFixed(1)}km`); if (o.sav && r.km > 0) ex.push((r.sav < 0 ? '借' : '貯') + sgn(r.sav).slice(1)); if (o.wx) { const w = wxAt(p, r.km, r.arr); if (w) ex.push(`${wxName(w.code)} ${Math.round(w.temp)}℃ ${relWind(trk.bearing(r.km), w.wd).replace('い風', '').replace('風', '')}${Math.round(w.ws)}m`); }
-    return { km: r.km, ctl: isControl(r.q.type), title: (o.type && !r.q.name.startsWith(r.q.type) ? r.q.type + ' ' : '') + r.q.name + (o.lim && r.lim != null ? `(${hm(r.lim)})` : ''), sub: ex.join(' '), memo: o.memo ? r.q.memo || '' : '', time: hm(r.arr) }; });
-  if (o.cues) { const done = new Set(rows.map(r => r.km.toFixed(1))); let t = p.start, km = 0, i = 0; const at = k => { let r = rows[0]; for (const x of rows) if (x.km <= k) r = x; let m = r.dep, a = r.km; for (const s of p.segs) { const hi = Math.min(k, s.to); if (hi > a) { m += (hi - a) / s.v * 60; a = hi; } } return m; };
-    for (const c of p.cues) if (!done.has(c.km.toFixed(1))) L.push({ km: c.km, cue: true, title: `${c.dir ? c.dir + ' ' : ''}${c.name}`, sub: [c.road, c.info].filter(Boolean).join(' ').replace(/\s+/g, ' '), memo: '', time: hm(at(c.km)) }); L.sort((a, b) => a.km - b.km); }
+  const rows = compute(p).filter(r => o.shops || isControl(r.q.type) || r.rest || r.q.extra), L = [];
+  const money = (v, ref) => o.sav && v != null ? [(v < 0 ? '借' : '貯') + sgn(v).slice(1) + (ref ? '(参考)' : '')] : [], name = q => (o.type && !q.name.startsWith(q.type) ? q.type + ' ' : '') + q.name;
+  const wx = (km, t) => { const w = o.wx && wxAt(p, km, t); return w ? [`${wxName(w.code)} ${Math.round(w.temp)}℃ ${relWind(trk.bearing(km), w.wd).replace('い風', '').replace('風', '')}${Math.round(w.ws)}m`] : []; };
+  for (const r of rows) {
+    const q = r.q, ctl = isControl(q.type), off = ctl && r.act - r.km > .049;
+    if (r.outs) {
+      L.push({ km: r.act, blk: 'a', title: q.name, sub: [`往復${q.extra.toFixed(1)}km`, ...money(r.sav, true)].join(' '), memo: o.memo ? q.memo || '' : '', time: hm(r.arr) });
+      for (const x of r.outs) L.push({ km: x.act, blk: 'm', title: name(x.s), sub: [...(o.rest && x.rest ? [`休${Math.round(x.rest)}分`] : []), ...wx(r.km, x.arr)].join(' '), memo: o.memo ? x.s.memo || '' : '', time: hm(x.arr) });
+      L.push({ km: r.back.act, blk: 'z', title: 'ルートに復帰', sub: [...(o.lim && o.vl ? [`参考制限${hm(r.vlim)}`] : []), ...money(r.back.sav, true)].join(' '), memo: '', time: hm(r.back.t) }); continue;
+    }
+    L.push({ km: r.act, ctl, title: name(q) + (o.lim && r.lim != null && !off ? `(${hm(r.lim)})` : ''), ...(off ? { off: { km: r.km, lim: o.lim ? r.lim : null } } : {}), sub: [...(o.rest && r.rest ? [`休${r.rest}分`] : []), ...(q.extra ? [`往復${q.extra.toFixed(1)}km`] : []), ...(o.lim && o.vl && !ctl && r.vlim != null ? [`参考制限${hm(r.vlim)}`] : []), ...money(r.sav, r.ref), ...wx(r.km, r.arr)].join(' '), memo: o.memo ? q.memo || '' : '', time: hm(r.arr) });
+  }
+  if (o.cues) { const done = new Set(rows.filter(r => !r.outs).map(r => r.km.toFixed(1))); const at = k => { let r = rows[0]; for (const x of rows) if (x.km <= k) r = x; let m = r.dep, a = r.km; for (const s of p.segs) { const hi = Math.min(k, s.to); if (hi > a) { m += (hi - a) / s.v * 60; a = hi; } } return m; };
+    for (const c of p.cues) if (!done.has(c.km.toFixed(1))) L.push({ km: actAt(p, c.km, true), cue: true, title: `${c.dir ? c.dir + ' ' : ''}${c.name}`, sub: [c.road, c.info].filter(Boolean).join(' ').replace(/\s+/g, ' '), memo: '', time: hm(at(c.km)) }); L.sort((a, b) => a.km - b.km); }
   return L;
 }
-export const trainLines = p => [...p.trains].sort((a, b) => a.km - b.km).map(t => ({ km: t.km, title: t.st || '駅', sub: `${t.dep || '-'}→${t.arr || '-'} ${t.to || ''}`, memo: [t.fare, t.memo].filter(Boolean).join(' '), time: '' }));
+export const trainLines = p => [...p.trains].sort((a, b) => a.km - b.km).map(t => ({ km: actAt(p, +t.km || 0), title: t.st || '駅', sub: `${t.dep || '-'}→${t.arr || '-'} ${t.to || ''}`, memo: [t.fare, t.memo].filter(Boolean).join(' '), time: '' }));
 // 単位はmm。c は mm 座標に変換済み
 const F = (c, s, b) => { c.font = `${b ? 700 : 400} ${s}px ${FONT}`; };
 function wrap(c, s, w, max = 9) { const o = []; let l = ''; for (const ch of s) { if (ch === '\n' || c.measureText(l + ch).width > w) { o.push(l); l = ch === '\n' ? '' : ch; if (o.length === max) { o[max - 1] = o[max - 1].slice(0, -1) + '…'; return o; } } else l += ch; } if (l) o.push(l); return o; }
+// 項目の途中(時刻の中など)では、できるだけ折り返さない
+function wrapT(c, s, w, max) { const o = []; for (const t of s.split(' ')) { const l = o.at(-1); if (l != null && c.measureText(l + ' ' + t).width <= w) o[o.length - 1] = l + ' ' + t; else if (c.measureText(t).width <= w) o.push(t); else return wrap(c, s, w, max); } return o.length > max ? wrap(c, s, w, max) : o; }
+const IN = 2.6; // 離脱中の行の字下げ
 function cell(c, L, x, y, w, s, draw) {
-  const fs = L.cue ? 2.25 * s : 2.55 * s, lh = fs * 1.2, px = 0.9; F(c, fs, L.ctl); const T = wrap(c, L.title, w - 2 * px, 3); F(c, 2.1 * s); const M = L.memo ? wrap(c, L.memo, w - 2 * px, 4) : []; const tw = 11.5 * s; F(c, 2.35 * s); const kmT = L.time || L.km ? L.km.toFixed(1) + 'km' : ''; const kw = c.measureText(kmT + ' ').width; F(c, 2.1 * s); const S = L.sub ? wrap(c, L.sub, w - 2 * px - kw - (L.time ? tw : 0), L.cue ? 2 : 2) : [];
-  const h1 = T.length * lh + M.length * 2.1 * s * 1.18 + 0.9, h2 = Math.max(3.9 * s, S.length * 2.1 * s * 1.15 + 1), h = h1 + h2; if (!draw) return h;
-  c.fillStyle = '#000'; c.textBaseline = 'alphabetic'; c.textAlign = 'left'; F(c, fs, L.ctl); T.forEach((t, i) => c.fillText(t, x + px, y + 0.35 + fs * 0.92 + i * lh)); F(c, 2.1 * s); M.forEach((t, i) => c.fillText(t, x + px, y + 0.35 + T.length * lh + 1.9 * s + i * 2.1 * s * 1.18));
+  const x0 = x; if (L.blk) { x += IN * s; w -= IN * s; }
+  const fs = L.cue ? 2.25 * s : 2.55 * s, lh = fs * 1.2, px = 0.9, ks = (L.cue ? 2.35 : 2.9) * s, os = 2.75 * s; F(c, fs, L.ctl); const T = wrap(c, L.title, w - 2 * px, 3); F(c, 2.1 * s); const M = L.memo ? wrap(c, L.memo, w - 2 * px, 4) : []; const tw = 11.5 * s; F(c, ks, !L.cue); const kmT = L.time || L.km ? L.km.toFixed(1) + 'km' : ''; const kw = kmT ? c.measureText(kmT).width + .9 * s : 0; F(c, 2.1 * s); const S = L.sub ? wrapT(c, L.sub, w - 2 * px - kw - (L.time ? tw : 0), 2) : [];
+  const ho = L.off ? os * 1.45 : 0, h1 = T.length * lh + M.length * 2.1 * s * 1.18 + 0.9 + ho, h2 = Math.max(3.9 * s, S.length * 2.1 * s * 1.15 + 1), h = h1 + h2; if (!draw) return h;
+  c.fillStyle = '#000'; c.textBaseline = 'alphabetic'; c.textAlign = 'left'; F(c, fs, L.ctl); T.forEach((t, i) => c.fillText(t, x + px, y + 0.35 + fs * 0.92 + i * lh));
+  if (L.off) { F(c, os, true); const by = y + 0.35 + T.length * lh + os * 1.08; c.fillText(`正規${L.off.km.toFixed(1)}km`, x + px, by); if (L.off.lim != null) { c.textAlign = 'right'; c.fillText(`制限${hm(L.off.lim)}`, x + w - px, by); c.textAlign = 'left'; } }
+  F(c, 2.1 * s); M.forEach((t, i) => c.fillText(t, x + px, y + 0.35 + ho + T.length * lh + 1.9 * s + i * 2.1 * s * 1.18));
   c.strokeStyle = '#000'; c.lineWidth = 0.12; c.beginPath(); c.moveTo(x, y + h1); c.lineTo(x + w, y + h1); c.stroke();
-  F(c, 2.35 * s); const by = y + h1 + (h2 + 2.35 * s * 0.72) / 2; c.fillText(kmT, x + px, by); F(c, 2.1 * s); S.forEach((t, i) => c.fillText(t, x + px + kw, S.length === 1 ? by : y + h1 + 2.2 * s + i * 2.1 * s * 1.15)); if (L.time) { F(c, 3.5 * s, true); c.textAlign = 'right'; c.fillText(L.time, x + w - px, y + h1 + (h2 + 3.5 * s * 0.72) / 2); c.textAlign = 'left'; }
-  c.lineWidth = L.ctl ? 0.5 : 0.15; c.strokeRect(x, y, w, h); return h;
+  F(c, ks, !L.cue); c.fillText(kmT, x + px, y + h1 + (h2 + ks * 0.72) / 2); F(c, 2.1 * s); const by = y + h1 + (h2 + 2.1 * s * 0.72) / 2; S.forEach((t, i) => c.fillText(t, x + px + kw, S.length === 1 ? by : y + h1 + 2.2 * s + i * 2.1 * s * 1.15)); if (L.time) { F(c, 3.5 * s, true); c.textAlign = 'right'; c.fillText(L.time, x + w - px, y + h1 + (h2 + 3.5 * s * 0.72) / 2); c.textAlign = 'left'; }
+  c.lineWidth = L.ctl ? 0.5 : 0.15; c.strokeRect(x, y, w, h);
+  if (L.blk) c.fillRect(x0 + .5 * s, y, 1 * s, h + (L.blk === 'z' ? 0 : .45)); // 白黒でも分かる、左の太い線
+  return h;
 }
 const mk = (wmm, hmm, dpmm) => { const k = document.createElement('canvas'); k.width = Math.round(wmm * dpmm); k.height = Math.round(hmm * dpmm); const c = k.getContext('2d'); c.scale(dpmm, dpmm); c.fillStyle = '#fff'; c.fillRect(0, 0, wmm, hmm); return [k, c]; };
 export function layoutCards(p, trk, o) {

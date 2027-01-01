@@ -56,7 +56,7 @@ export async function radarFrames() {
 // ---------- 店や駅の検索(OpenStreetMap)
 const GY = '(すき家|吉野家|松屋|なか卯)', FR = '(ガスト|サイゼリヤ|ジョイフル|デニーズ|ココス|COCO|ジョナサン|バーミヤン|ロイヤルホスト|ビッグボーイ|びっくりドンキー|夢庵|さわやか|和食さと)', FF = '(マクドナルド|モスバーガー|ケンタッキー|ロッテリア|ミスタードーナツ|バーガーキング|フレッシュネス|丸亀製麺|はなまるうどん)';
 // ジャンルの色(白い文字が読める濃さ)
-export const COL = { コンビニ: '#1E7B34', 牛丼: '#B8400B', ファミレス: '#8E1F45', ファストフード: '#876000', スーパー: '#00707A', 公衆トイレ: '#1B72B8', 道の駅: '#6F35A5', 自転車店: '#6B4A2F', 最寄り駅: '#3A4657', 'ホテル、宿': '#4A3FB5', 入浴施設: '#C2185B', 食事: '#B8400B', 補給: '#876000', トイレ: '#1B72B8', 駅: '#3A4657', 店: '#00707A', 仮眠: '#4A3FB5', 休憩: '#946200', 寄り道: '#B93A00', 景色: '#577000', その他: '#5B6675' };
+export const COL = { コンビニ: '#1E7B34', 牛丼: '#B8400B', ファミレス: '#8E1F45', ファストフード: '#876000', スーパー: '#00707A', 公衆トイレ: '#1B72B8', 道の駅: '#6F35A5', 自転車店: '#6B4A2F', 最寄り駅: '#3A4657', 'ホテル、宿': '#4A3FB5', 入浴施設: '#C2185B', 食事: '#B8400B', 補給: '#876000', トイレ: '#1B72B8', 駅: '#3A4657', 店: '#00707A', 仮眠: '#4A3FB5', 休憩: '#946200', 寄り道: '#B93A00', 離脱: '#8A2BC2', 景色: '#577000', その他: '#5B6675' };
 export const CATS = [
   { k: 'コンビニ', q: ['nwr[shop=convenience]'], on: 1, type: 'コンビニ', t: g => g.shop === 'convenience' },
   { k: '牛丼', q: [`nwr[amenity~"fast_food|restaurant"][name~"${GY}"]`], on: 1, type: '食事', t: g => /すき家|吉野家|なか卯|(^|\s)松屋/.test(g.name || '') },
@@ -110,7 +110,7 @@ export function isOpen(oh, dateMs) {
 // ---------- 道引き(自転車)
 export async function route(pts) {
   const r = await J(`https://routing.openstreetmap.de/routed-bike/route/v1/driving/${pts.map(q => q[1].toFixed(6) + ',' + q[0].toFixed(6)).join(';')}?overview=full&geometries=geojson&continue_straight=false`);
-  if (r.code !== 'Ok' || !r.routes?.[0]) throw new Error('道が見つかりませんでした。'); const x = r.routes[0]; return { km: x.distance / 1000, pts: x.geometry.coordinates.map(c => [c[1], c[0], null]) };
+  if (r.code !== 'Ok' || !r.routes?.[0]) throw new Error('道が見つかりませんでした。'); const x = r.routes[0]; return { km: x.distance / 1000, legs: x.legs?.map(l => l.distance / 1000), pts: x.geometry.coordinates.map(c => [c[1], c[0], null]) };
 }
 
 // ---------- 圏外用の地図
