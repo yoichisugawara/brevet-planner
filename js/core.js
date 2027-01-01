@@ -310,19 +310,6 @@ export function replaceSection(p, trk, a, b, newPts) {
 }
 export function fillEle(pts) { if (!pts.some(q => q[2] != null)) return; let i = 0; while (i < pts.length) { if (pts[i][2] != null) { i++; continue; } let j = i; while (j < pts.length && pts[j][2] == null) j++; const a = i ? pts[i - 1][2] : pts[j]?.[2] ?? 0, b = pts[j]?.[2] ?? a; for (let k = i; k < j; k++) pts[k][2] = Math.round((a + (b - a) * (k - i + 1) / (j - i + 1)) * 10) / 10; i = j; } }
 
-// ---------- GPX書き出し
-const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c])).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
-export function toGPX(p, trk, { detour = true, controls = true, rests = true, shops = true } = {}) {
-  const f = q => `lat="${q[0].toFixed(6)}" lon="${q[1].toFixed(6)}"`, rows = compute(p);
-  const want = q => isControl(q.type) ? controls : ['休憩', '仮眠', '寄り道', '離脱', '食事', '補給', '景色'].includes(q.type) ? rests : shops;
-  const wp = (c, name, desc, type) => `<wpt ${f(c)}><name>${esc(name)}</name><desc>${esc(desc)}</desc><type>${esc(type)}</type></wpt>`, far = r => Math.abs(r.act - r.km) > .049;
-  const w = rows.filter(r => want(r.q)).flatMap(r => { const q = r.q, d = detour ? r.act : r.km, c = q.lat != null ? [q.lat, q.lon] : trk.at(r.km); return [wp(c, q.name, `${d.toFixed(1)}km${detour && far(r) ? `（正規${r.km.toFixed(1)}km）` : ''} 予定${hm(r.arr)}${r.lim != null ? ` 制限${hm(r.lim)}` : ''}${r.back ? ` ${hm(r.back.t)}にここへ戻る` : ''}${q.memo ? ' ' + q.memo : ''}`, q.type), ...(r.outs || []).filter(o => o.s.lat != null).map(o => wp([o.s.lat, o.s.lon], o.s.name, `${detour ? o.act.toFixed(1) + 'km ' : ''}予定${hm(o.arr)}${o.s.memo ? ' ' + o.s.memo : ''}`, o.s.type))]; });
-  let pts = [], at = 0; const ds = detour ? p.points.filter(q => q.path && q.path.length > 1).sort((a, b) => a.km - b.km) : [];
-  for (const q of ds) { pts.push(...trk.slice(at, q.km), ...q.path); at = q.km; } pts.push(...trk.slice(at, trk.total));
-  pts = pts.filter((q, i) => !i || q[0] !== pts[i - 1][0] || q[1] !== pts[i - 1][1]);
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Brevet Planner" xmlns="http://www.topografix.com/GPX/1/1">\n<metadata><name>${esc(p.name)}</name></metadata>\n${w.join('\n')}\n<trk><name>${esc(p.name)}</name><trkseg>\n${pts.map(q => `<trkpt ${f(q)}>${q[2] != null ? `<ele>${(+q[2]).toFixed(1)}</ele>` : ''}</trkpt>`).join('\n')}\n</trkseg></trk>\n</gpx>\n`;
-}
-
 // ---------- 共有ファイル
 const enc = v => { v = v < 0 ? ~(v << 1) : v << 1; let s = ''; while (v >= 32) { s += String.fromCharCode((32 | (v & 31)) + 63); v >>>= 5; } return s + String.fromCharCode(v + 63); };
 export function packLine(pts) { let a = 0, b = 0, c = 0, s = ''; const e = pts.some(q => q[2] != null); for (const q of pts) { const x = Math.round(q[0] * 1e5), y = Math.round(q[1] * 1e5), z = Math.round(q[2] ?? 0); s += enc(x - a) + enc(y - b) + (e ? enc(z - c) : ''); a = x; b = y; c = z; } return { e, s }; }
