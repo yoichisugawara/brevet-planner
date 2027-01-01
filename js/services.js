@@ -14,7 +14,16 @@ export async function fetchWeather(p, trk, rows, keys) {
   const t0 = dayStart(p.date), end = t0 + rows.at(-1).arr * 60000, now = Date.now();
   if (t0 + p.start * 60000 > now + 15.5 * 864e5) throw new Error(`出発日が${jd(p.date)}になっています。天気予報は、出発の約2週間前から取得できます。日付が違うときは、出発日を直してください。`);
   if (end < now - 2 * 864e5) throw new Error(`出発日が${jd(p.date)}になっていて、過ぎているため予報はありません。日付が違うときは、出発日を直してください。`);
-  return keys.wx === 'openweather' && keys.openweather ? openWeather(p, trk, t0, keys.openweather) : openMeteo(p, trk, t0, end);
+  const [w, grid] = await Promise.all([keys.wx === 'openweather' && keys.openweather ? openWeather(p, trk, t0, keys.openweather) : openMeteo(p, trk, t0, end), windGrid(p, trk, t0, end).catch(() => null)]); if (grid) w.grid = grid; return w;
+}
+/** 地図全体の風。ルートを囲む四角を、多くても48点の格子で取る。圏外でも見られるように計画と一緒に保存する */
+async function windGrid(p, trk, t0, end) {
+  let a = 90, b = -90, c = 180, d = -180; for (const q of trk.slice(0, p.total)) { a = Math.min(a, q[0]); b = Math.max(b, q[0]); c = Math.min(c, q[1]); d = Math.max(d, q[1]); }
+  const my = Math.max(.08, (b - a) * .2), mx = Math.max(.1, (d - c) * .2); a -= my; b += my; c -= mx; d += mx; const H = b - a, W = (d - c) * Math.cos((a + b) / 2 * Math.PI / 180), s = Math.max(.05, Math.sqrt(H * W / 36)), clamp = n => Math.max(3, Math.min(12, n)); let ny = clamp(Math.round(H / s) + 1), nx = clamp(Math.round(W / s) + 1); while (ny * nx > 48) { if (ny > nx) ny--; else nx--; }
+  const da = H / (ny - 1), dn = (d - c) / (nx - 1), la = [], lo = []; for (let i = 0; i < ny; i++) for (let j = 0; j < nx; j++) { la.push((a + da * i).toFixed(3)); lo.push((c + dn * j).toFixed(3)); }
+  const today = Date.parse(iso(Date.now()) + 'T00:00:00+09:00'), A = iso(Math.max(t0, today - 864e5)), B = iso(Math.min(Math.max(end + 36e5, t0), today + 15 * 864e5));
+  const r = await J(`https://api.open-meteo.com/v1/forecast?latitude=${la}&longitude=${lo}&timezone=Asia%2FTokyo&wind_speed_unit=ms&start_date=${A}&end_date=${B}&models=jma_seamless,best_match&hourly=wind_speed_10m,wind_direction_10m`), T = r[0].hourly.time.map(x => Math.round((Date.parse(x + ':00+09:00') - t0) / 60000)), i0 = Math.max(0, T.findIndex(t => t > p.start - 120)), i1 = T.findLastIndex(t => t < (end - t0) / 60000 + 180) + 1;
+  return { la: a, lo: c, da, dn, ny, nx, t0: T[i0], v: r.map(({ hourly: h }) => { const o = []; for (let i = i0; i < i1; i++) { const g = k => h[`${k}_jma_seamless`]?.[i], m = g('wind_speed_10m') != null && g('wind_direction_10m') != null ? 'jma_seamless' : 'best_match', s = h['wind_speed_10m_' + m]?.[i], q = h['wind_direction_10m_' + m]?.[i] * Math.PI / 180; o.push(...s == null || isNaN(q) ? [null, null] : [Math.round(-Math.sin(q) * s * 10), Math.round(-Math.cos(q) * s * 10)]); } return o; }) };
 }
 const iso = t => new Date(t + 9 * 36e5).toISOString().slice(0, 10);
 async function openMeteo(p, trk, t0, end) {
@@ -34,10 +43,10 @@ async function openWeather(p, trk, t0, key) {
     out.push({ km: k, t0: Math.round((r.hourly[0].dt * 1000 - t0) / 60000), h: r.hourly.map(x => [x.temp, Math.round((x.pop ?? 0) * 100), x.rain?.['1h'] ?? x.snow?.['1h'] ?? 0, owCode(x.weather?.[0]?.id), x.wind_speed, x.wind_deg]) }); }
   return { at: Date.now(), src: 'OpenWeather', pts: out };
 }
-/** 5kmごとの風。隣り合う同じ向きはまとめる */
-export function windRuns(p, trk, rows) {
-  if (!p.weather) return []; const n = Math.max(1, Math.round(p.total / 5)), o = [];
-  for (let i = 0; i < n; i++) { const a = p.total * i / n, b = p.total * (i + 1) / n, m = (a + b) / 2, w = wxAt(p, m, timeAt(p, rows, m)); const t = w ? relWind(trk.bearing(m - 2.5, 5), w.wd) : null; const l = o.at(-1); if (l && l.t === t) { l.b = b; l.s += w ? w.ws : 0; l.n++; } else o.push({ a, b, t, s: w ? w.ws : 0, n: 1 }); }
+/** stepキロ(標準は5km)ごとの風。隣り合う同じ向きはまとめる */
+export function windRuns(p, trk, rows, step = 5) {
+  if (!p.weather) return []; const n = Math.max(1, Math.round(p.total / step)), o = [];
+  for (let i = 0; i < n; i++) { const a = p.total * i / n, b = p.total * (i + 1) / n, m = (a + b) / 2, w = wxAt(p, m, timeAt(p, rows, m)); const t = w ? relWind(trk.bearing(m - step / 2, step), w.wd) : null; const l = o.at(-1); if (l && l.t === t) { l.b = b; l.s += w ? w.ws : 0; l.n++; } else o.push({ a, b, t, s: w ? w.ws : 0, n: 1 }); }
   return o.map(x => ({ a: x.a, b: x.b, t: x.t, v: x.s / x.n }));
 }
 

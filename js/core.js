@@ -330,6 +330,7 @@ export function fromShare(text) {
   p.trains = (o.trains || []).slice(0, 300).map(t => ({ id: uid(), km: F(t.km, 0, 5000, 0), st: S(t.st, 60), dep: S(t.dep, 8), arr: S(t.arr, 8), to: S(t.to, 60), fare: S(t.fare, 20), memo: S(t.memo) }));
   if (o.ride) { p.ride = { log: {}, delays: (o.ride.delays || []).slice(0, 200).map(d => ({ km: F(d.km, 0, 5000, 0), min: F(d.min, -2880, 2880, 0), why: S(d.why, 60) })) }; for (const [k, v] of Object.entries(o.ride.log || {})) if (/^[a-z0-9]{4,16}$/.test(k)) { const a = F(v.arr, 0, 30000), d = F(v.dep, 0, 30000); p.ride.log[k] = { ...(a != null && { arr: a }), ...(d != null && { dep: d }) }; } }
   if (o.weather?.at && Array.isArray(o.weather.pts)) p.weather = { at: F(o.weather.at, 0, 1e14, 0), src: S(o.weather.src, 40), pts: o.weather.pts.slice(0, 200).map(w => ({ km: F(w.km, 0, 5000, 0), t0: F(w.t0, -1e5, 1e6, 0), h: (w.h || []).slice(0, 400).map(x => Array.isArray(x) ? x.slice(0, 6).map(v => F(v, -1000, 1000)) : null) })) };
+  const G = o.weather?.grid; if (p.weather && G && Array.isArray(G.v)) { const g = { la: F(G.la, -90, 90), lo: F(G.lo, -180, 180), da: F(G.da, .001, 10), dn: F(G.dn, .001, 10), ny: F(G.ny, 2, 20), nx: F(G.nx, 2, 20), t0: F(G.t0, -1e5, 1e6), v: G.v.slice(0, 200).map(x => Array.isArray(x) ? x.slice(0, 800).map(v => F(v, -1500, 1500)) : []) }; if (Object.values(g).every(x => x != null) && g.v.length === g.ny * g.nx) p.weather.grid = g; }
   if (o.done) p.done = { speed: !!o.done.speed, rest: !!o.done.rest }; ensureEnds(p); normSegs(p); return modern(p);
 }
 
@@ -338,5 +339,12 @@ export function wxAt(p, km, t) {
   const W = p.weather?.pts; if (!W?.length) return null; let b = W[0]; for (const w of W) if (Math.abs(w.km - km) < Math.abs(b.km - km)) b = w;
   const i = Math.round((t - b.t0) / 60), h = b.h[i]; if (!h || h[0] == null) return null;
   return { temp: h[0], pop: h[1], rain: h[2], code: h[3], ws: h[4], wd: h[5] };
+}
+/** 地図全体の風。G = { la, lo, da, dn, ny, nx, t0, v: [格子点ごとに [東向き, 北向き, …] を0.1m/s単位で1時間おき] } の中を、場所と時刻でなめらかに補う */
+export function windAt(G, lat, lon, t) {
+  if (!G) return null; const y = (lat - G.la) / G.da, x = (lon - G.lo) / G.dn, z = (t - G.t0) / 60; if (!(y >= 0 && x >= 0 && z >= 0 && y <= G.ny - 1 && x <= G.nx - 1)) return null;
+  const i = Math.min(G.ny - 2, Math.floor(y)), j = Math.min(G.nx - 2, Math.floor(x)), k = Math.floor(z), fz = z - k; let u = 0, v = 0;
+  for (const [a, b, w] of [[i, j, (1 - y + i) * (1 - x + j)], [i, j + 1, (1 - y + i) * (x - j)], [i + 1, j, (y - i) * (1 - x + j)], [i + 1, j + 1, (y - i) * (x - j)]]) { const H = G.v[a * G.nx + b]; for (const [n, f] of [[k, 1 - fz], [k + 1, fz]]) { if (w * f < 1e-9) continue; const U = H?.[n * 2], W = H?.[n * 2 + 1]; if (U == null || W == null) return null; u += U * w * f; v += W * w * f; } }
+  return { ws: Math.hypot(u, v) / 10, wd: (Math.atan2(-u, -v) * 180 / Math.PI + 360) % 360 };
 }
 export const wxName = c => c == null ? '' : c <= 1 ? '晴れ' : c === 2 ? '晴れ時々くもり' : c <= 48 ? (c >= 45 ? '霧' : 'くもり') : c >= 95 ? '雷雨' : (c >= 71 && c <= 77) || c === 85 || c === 86 ? '雪' : '雨';
