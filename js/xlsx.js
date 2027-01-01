@@ -16,17 +16,20 @@ export async function unzip(buf, re = /\.(xml|rels)$/) {
 }
 const xml = s => new DOMParser().parseFromString(s, 'application/xml');
 const T = (e, n) => [...e.getElementsByTagNameNS('*', n)];
-const text = e => T(e, 't').filter(t => t.parentNode.localName !== 'rPh').map(t => t.textContent).join('');
+// 取り消し線の文字は、主催者がやめた内容なので読まない
+const cut = e => T(e, 'strike').some(k => !/^(0|false)$/.test(k.getAttribute('val') || ''));
+const text = e => T(e, 't').filter(t => t.parentNode.localName !== 'rPh' && !(t.parentNode.localName === 'r' && cut(t.parentNode))).map(t => t.textContent).join('');
 export async function readXlsx(buf) {
   const z = await unzip(buf); if (!z['xl/workbook.xml']) throw new Error('Excel(.xlsx)として読めないファイルです。');
   const ss = z['xl/sharedStrings.xml'] ? T(xml(await z['xl/sharedStrings.xml']()), 'si').map(text) : [];
   const rel = {}; if (z['xl/_rels/workbook.xml.rels']) T(xml(await z['xl/_rels/workbook.xml.rels']()), 'Relationship').forEach(r => rel[r.getAttribute('Id')] = r.getAttribute('Target'));
+  let off = []; if (z['xl/styles.xml']) { const d = xml(await z['xl/styles.xml']()), F = T(d, 'fonts')[0], X = T(d, 'cellXfs')[0]; if (F && X) { const k = T(F, 'font').map(cut); off = T(X, 'xf').map(x => !!k[+x.getAttribute('fontId')]); } }
   const out = [];
   for (const s of T(xml(await z['xl/workbook.xml']()), 'sheet')) {
     const id = s.getAttribute('r:id') || s.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id'); let f = rel[id]; if (!f) continue; f = f.startsWith('/') ? f.slice(1) : 'xl/' + f; if (!z[f]) continue;
     const rows = [];
     for (const r of T(xml(await z[f]()), 'row')) { const ri = +r.getAttribute('r') - 1; if (ri > 20000) break; const row = rows[ri] = [];
-      for (const c of T(r, 'c')) { const a = (c.getAttribute('r') || '').match(/^[A-Z]+/); if (!a) continue; let ci = 0; for (const ch of a[0]) ci = ci * 26 + ch.charCodeAt(0) - 64; if (ci > 200) continue; const t = c.getAttribute('t'), v = T(c, 'v')[0]?.textContent; row[ci - 1] = t === 's' ? ss[+v] : t === 'inlineStr' ? text(c) : v ?? null; } }
+      for (const c of T(r, 'c')) { const a = (c.getAttribute('r') || '').match(/^[A-Z]+/); if (!a) continue; let ci = 0; for (const ch of a[0]) ci = ci * 26 + ch.charCodeAt(0) - 64; if (ci > 200 || off[+c.getAttribute('s')]) continue; const t = c.getAttribute('t'), v = T(c, 'v')[0]?.textContent; row[ci - 1] = t === 's' ? ss[+v] : t === 'inlineStr' ? text(c) : v ?? null; } }
     out.push({ name: s.getAttribute('name'), rows: Array.from(rows, r => r || []) });
   }
   return out;

@@ -8,8 +8,10 @@ export function parseIndex(html) { const t = new DOMParser().parseFromString(htm
 /** 表を行の配列に戻す。結合したセルは、左上だけに値を置く */
 export function parseTable(html) {
   const d = new DOMParser().parseFromString(html, 'text/html'), out = []; for (const e of [...d.querySelectorAll('br')]) e.replaceWith('\n'); let down = [];
+  // 取り消し線の文字は、主催者がやめた内容なので読まない
+  const off = [...d.querySelectorAll('style')].flatMap(s => [...s.textContent.matchAll(/([^{}]+)\{([^}]*line-through[^}]*)\}/g)].flatMap(m => m[1].match(/\.s\d+/g) || [])); for (const e of [...d.querySelectorAll('td span, td s, td strike')]) if (e.localName !== 'span' || /line-through/.test(e.getAttribute('style') || '')) e.remove();
   for (const r of d.querySelectorAll('table.waffle tr')) { const C = [...r.children].filter(c => c.localName === 'td' && !/freezebar/.test(c.className)); if (!C.length) continue; const row = [], nx = []; let i = 0; const skip = () => { while (down[i] > 0) { nx[i] = down[i] - 1; row[i++] = ''; } };
-    for (const c of C) { skip(); const w = Math.min(100, +c.getAttribute('colspan') || 1), n = +c.getAttribute('rowspan') || 1, v = c.textContent.replace(/\u00a0/g, ' ').trim(); for (let k = 0; k < w; k++) { row[i] = k ? '' : v; if (n > 1) nx[i] = n - 1; i++; } } skip(); down = nx; out.push(row); if (out.length > 20000) break; }
+    for (const c of C) { skip(); const w = Math.min(100, +c.getAttribute('colspan') || 1), n = +c.getAttribute('rowspan') || 1, v = off.some(k => c.classList.contains(k.slice(1))) ? '' : c.textContent.replace(/\u00a0/g, ' ').trim(); for (let k = 0; k < w; k++) { row[i] = k ? '' : v; if (n > 1) nx[i] = n - 1; i++; } } skip(); down = nx; out.push(row); if (out.length > 20000) break; }
   return out;
 }
 const NO = 'このスプレッドシートを読めませんでした。通信を確かめてください。閲覧が「リンクを知っている全員」になっていないシートは、URLからは読めません。その場合は、Excel（.xlsx）で保存して、ファイルで入れてください。';

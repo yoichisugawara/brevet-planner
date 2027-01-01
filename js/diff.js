@@ -1,6 +1,6 @@
 // 2つの計画(前と後)で、ルートの線、チェックポイント、進路の案内がどこで変わったかを調べる
 import { Track, dist, isControl } from './core.js';
-const nk = s => String(s ?? '').normalize('NFKC').replace(/\s+/g, '');
+const nk = s => String(s ?? '').normalize('NFKC').replace(/\s+/g, '').replace(/〜/g, '~');
 // 線を30mごとの点にして、約200m四方の箱に分けておく
 function grid(trk) { const G = new Map(), K = (a, b) => a * 1e6 + b, c = Math.cos(trk.pts[0][0] * Math.PI / 180) || 1, cell = q => [Math.floor(q[0] / .002), Math.floor(q[1] * c / .002)]; const P = trk.pts; for (let i = 1; i < P.length; i++) { const a = P[i - 1], b = P[i], n = Math.max(1, Math.ceil(dist(a, b) / .03)), dy = b[0] - a[0], dx = (b[1] - a[1]) * c, L = Math.hypot(dx, dy) || 1; for (let k = 0; k <= n; k++) { const q = [a[0] + dy * k / n, a[1] + (b[1] - a[1]) * k / n], [x, y] = cell(q), id = K(x, y); if (!G.has(id)) G.set(id, []); G.get(id).push([q[0], q[1], dx / L, dy / L]); } }
   /** 同じ向きに走る線までの距離(km)。近くになければ Infinity */

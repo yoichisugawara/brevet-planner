@@ -1,3 +1,4 @@
+import { limOf } from './cue.js';
 // 計算の中心。画面や通信には依存しない。時刻はすべて「出発日の0:00からの分」、距離は主催者距離のkm。
 export const R = 6371.0088;
 const rad = d => d * Math.PI / 180;
@@ -9,8 +10,8 @@ export function dist(a, b) {
 export const uid = () => Math.random().toString(36).slice(2, 10);
 
 // ---------- 種別
-export const TYPES = ['スタート', 'レシート', 'フォト', '有人', 'ゴール', '休憩', '仮眠', '食事', '補給', 'コンビニ', 'トイレ', '寄り道', '離脱', '景色', '駅', '道の駅', '店', 'その他'];
-export const isControl = t => ['スタート', 'レシート', 'フォト', '有人', 'ゴール'].includes(t);
+export const TYPES = ['スタート', 'レシート', 'フォト', '有人', 'クイズ', 'ゴール', '休憩', '仮眠', '食事', '補給', 'コンビニ', 'トイレ', '寄り道', '離脱', '景色', '駅', '道の駅', '店', 'その他'];
+export const isControl = t => ['スタート', 'レシート', 'フォト', '有人', 'クイズ', 'ゴール'].includes(t);
 
 // ---------- GPX
 export function parseGPX(text, DP = globalThis.DOMParser) {
@@ -224,34 +225,16 @@ export function parseHM4(s, near) { const z = String(s).normalize('NFKC').trim()
 const num = v => { const n = parseFloat(String(v ?? '').normalize('NFKC').replace(/km/i, '')); return Number.isFinite(n) ? n : null; };
 /** 記号(┳や╋など)と改行を取った地点名 */
 export const plainName = s => String(s).replace(/[\uFE0E\uFE0F]/g, '').replace(/\s+/g, ' ').replace(/^[^\p{L}\p{N}「『（(【]+/u, '').trim();
-export function readCueSheet(rows) {
-  const N = s => String(s ?? '').normalize('NFKC').replace(/\s+/g, '');
-  let hi = -1, col = {};
-  for (let i = 0; i < Math.min(rows.length, 25) && hi < 0; i++) {
-    const r = rows[i] || [], c = {};
-    r.forEach((v, j) => { const s = N(v); if (!s) return;
-      if (/積算|累計|総距離|合計|通算|^(ODO|TOTAL)/i.test(s)) c.km ??= j; else if (/区間|^LAP/i.test(s)) c.lap ??= j; else if (/通過点|地点|ポイント|交差点|場所|目印/.test(s)) c.name ??= j; else if (/OPEN|CLOSE|制限|関門/i.test(s) && !/情報|備考/.test(s)) c.oc ??= j;
-      else if (/進路|方向|進行/.test(s)) c.dir ??= j; else if (/ルート|道路|路線/.test(s)) c.road ??= j; else if (/情報|備考|その他|メモ/.test(s)) c.info ??= j; else if (/^(NO\.?|番号|#)$/i.test(s)) c.no ??= j; });
-    if (c.km != null && c.name != null) { hi = i; col = c; }
-  }
-  if (hi < 0) return null;
-  const title = String((rows.slice(0, hi).flat().find(v => v && String(v).trim().length > 3)) || '').replace(/\s+(Ver|V|Rev|第?\d+版)[.\s]*\d.*$/is, '').replace(/\s+/g, ' ').trim().slice(0, 100);
-  const cues = []; let skipped = 0, end = false;
-  for (const r of rows.slice(hi + 1)) { const km = num(r?.[col.km]), name = String(r?.[col.name] ?? '').replace(/[\uFE0E\uFE0F]/g, '').trim(); if (km == null || !name) continue; if (end) { skipped++; continue; } const g = k => col[k] == null ? '' : String(r[col[k]] ?? '').replace(/[\uFE0E\uFE0F]/g, '').trim(); if (/^(ゴール|フィニッシュ|FINISH|GOAL)/i.test(plainName(name).normalize('NFKC')) && cues.length > 1) end = true; /* ゴールの後ろは別の経路の案内 */ cues.push({ km: Math.round(km * 10) / 10, name, dir: g('dir'), road: g('road'), info: [g('info'), g('oc')].filter(Boolean).join(' ') }); }
-  if (cues.length < 2) return null;
-  const st = title.normalize('NFKC').match(/(\d{1,2}):(\d{2})/), dt = title.normalize('NFKC').match(/(20\d{2})\D{0,6}BRM\s*(\d{1,2})(\d{2})/i), d2 = title.normalize('NFKC').match(/BRM\s*(\d{1,2})(\d{2})/i), y = title.normalize('NFKC').match(/20\d{2}/);
-  const s0 = cues[0].info.normalize('NFKC').match(/(\d{1,2}):(\d{2})/), s1 = st || cues[0].km < 1 && s0, start = s1 ? +s1[1] * 60 + +s1[2] : null;
-  const date = dt ? `${dt[1]}-${dt[2].padStart(2, '0')}-${dt[3]}` : d2 && y ? `${y[0]}-${d2[1].padStart(2, '0')}-${d2[2]}` : null;
-  return { title, start, date, cues, total: cues.at(-1).km, ...(skipped ? { skipped } : {}) };
-}
+export { readCueSheet, readCueSheets } from './cue.js';
 const SHOP = 'ファミリーマート|ファミマ|セブンイレブン|セブン-イレブン|セブン|ローソン|ミニストップ|デイリーヤマザキ|ポプラ|セイコーマート|ヤマザキショップ|すき家|吉野家|松屋|なか卯|ガスト|サイゼリヤ|ジョイフル|マクドナルド|道の駅';
+// 「スタッフに見せる」のような文もあるので、レシートや写真と書いてあればそちらを優先する
+const kindOf = (nm, inf) => { const s = nm + ' ' + inf; return /有人/.test(s) ? '有人' : /クイズ|シークレット/.test(nm) ? 'クイズ' : /フォト|PHOTO|写真|撮影|[+＋]\s*ブルベカード/i.test(s) ? 'フォト' : /レシート/.test(s) ? 'レシート' : /スタッフ|サイン/.test(s) ? '有人' : 'レシート'; };
 export function classifyCue(c, i, n) {
-  c = { ...c, name: plainName(c.name) || c.name }; const nm = c.name.normalize('NFKC'), inf = c.info.normalize('NFKC');
-  let tm = inf.match(/(\d{1,2}:\d{2})\s*[~〜～\-−–―]\s*(?:CLOSE\s*)?(?:\d{1,2}\s*\/\s*(?:\d{1,2}\s+)?)?(\d{1,2}:\d{2})/i); const rc = !tm && inf.match(/(参考)?\s*CLOSE\s*(?:\d{1,2}\s*\/\s*(?:\d{1,2}\s+)?)?(\d{1,2}:\d{2})/i); if (rc) { tm = [0, null, rc[2]]; tm.ref = !!rc[1]; }
-  const ctl = /^(PC|通過|CP|チェック|CHECK|フォトコン|コントロール|CONTROL)\s*\d*/i.test(nm) || /通過チェック|フォト|PHOTO|写真/i.test(nm + inf);
+  c = { ...c, name: plainName(c.name) || c.name }; const nm = c.name.normalize('NFKC'), inf = c.info.normalize('NFKC'), tm = c.lim || limOf(c.info) || undefined;
+  const ctl = /^(PC|通過|CP|チェック|CHECK|フォト|PHOTO|コントロール|CONTROL|クイズ|シークレット)[\s-]*\d*/i.test(nm) || /通過チェック|有人チェック|フォト|PHOTO|写真(?!あり|参照|の通り|例)/i.test(nm + inf);
   if (i === 0) return { type: 'スタート', name: c.name };
-  if (i === n - 1 || /ゴール|フィニッシュ/.test(c.dir + inf.slice(0, 6))) return { type: 'ゴール', name: c.name, tm };
-  if (ctl) return { type: /有人|スタッフ|サイン/.test(inf + nm) ? '有人' : /フォト|PHOTO|写真|撮影/i.test(nm + inf) ? 'フォト' : 'レシート', name: c.name, tm };
+  if (i === n - 1 || /^(ゴール|フィニッシュ)(?!受付|方面)/.test(c.dir) || /^(ゴール|フィニッシュ)(?!受付|方面)/.test(inf)) return { type: 'ゴール', name: c.name, tm };
+  if (ctl) return { type: kindOf(nm, inf), name: c.name, tm };
   const m = inf.match(new RegExp(`(左前|右前|左側|右側|左|右|正面)?[にの]?\\s*(${SHOP})`));
   if (m) return { type: /すき家|吉野家|松屋|なか卯|ガスト|サイゼ|ジョイフル|マクド/.test(m[2]) ? '食事' : /道の駅/.test(m[2]) ? '道の駅' : 'コンビニ', name: `${m[2]}${m[1] ? `（${m[1]}）` : ''}`, opt: true };
   if (/トイレ|WC/i.test(inf)) return { type: 'トイレ', name: `公衆トイレ${/左/.test(inf) ? '（左）' : /右/.test(inf) ? '（右）' : ''}`, opt: true };
@@ -268,7 +251,7 @@ function classifyName(c, i, n) { const nm = c.name.normalize('NFKC'), m = nm.mat
   if (/^(PC|CP|通過|CHECK)/i.test(nm)) return { type: 'レシート', name, tm }; if (/^(PHOTO|フォト)/i.test(nm)) return { type: 'フォト', name, tm };
   return { type: /道の駅/.test(nm) ? '道の駅' : /駅(\s|[(（]|$)/.test(nm) ? '駅' : /セブン|ファミマ|ファミリーマート|ローソン|ミニストップ|デイリー|コンビニ/.test(nm) ? 'コンビニ' : /トイレ/.test(nm) ? 'トイレ' : 'その他', name }; }
 export function applyCues(p, cs, { keepShops = true } = {}) {
-  p.cues = cs.list ? [] : cs.cues.map(({ kind, open, close, bad, ...c }) => c); if (cs.start != null) p.start = cs.start; if (cs.date) p.date = cs.date;
+  p.cues = cs.list ? [] : cs.cues.map(({ kind, open, close, bad, lim, ...c }) => c); if (cs.start != null) p.start = cs.start; if (cs.date) p.date = cs.date;
   const old = p.points.filter(q => !isControl(q.type) && !q.cue); p.points = [];
   cs.cues.forEach((c, i) => { const k = cs.ai ? classifyAi(c, i, cs.cues.length) : (cs.list ? classifyName : classifyCue)(c, i, cs.cues.length); if (!k || (k.opt && !keepShops)) return;
     const q = { id: uid(), km: c.km, name: k.name, type: k.type, rest: 0, memo: '', cue: true };
