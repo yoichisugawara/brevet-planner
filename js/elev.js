@@ -2,6 +2,7 @@
 import { mark } from './icon.js'; import * as C from './core.js'; import * as SV from './services.js';
 const h = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]), wid = s => [...s].reduce((n, c) => n + (c > '\u2000' ? 12 : 7.5), 8), NV = '#27305C';
 /** 時刻 t にいる距離 */
+const cut = s => s.length > 7 ? s.slice(0, 6) + '…' : s;
 export function kmAt(p, rows, t) { let a = 0, b = p.total; for (let i = 0; i < 24; i++) { const m = (a + b) / 2; C.timeAt(p, rows, m) <= t ? a = m : b = m; } return a; }
 /** W=図の幅、eh=標高の高さ、lab=名前の段数、nights=sun.jsのnightRuns、day=その日数あとの日付の文字、WT=風の色 */
 export function elevChart({ p, trk, rows, W, eh, lab, nights, day, WT }) {
@@ -21,7 +22,7 @@ export function elevChart({ p, trk, rows, W, eh, lab, nights, day, WT }) {
   for (const r of [...rows].sort((a, b) => pr(b) - pr(a))) {
     const q = r.q, X = Math.min(W - 11, Math.max(11, x(r.km))), c = pr(r) > 1, m = mark(q.type, q.name, '#5F5F66'), t = { スタート: 'S', ゴール: 'G', 有人: '有', フォト: '写' }[q.type] || 'PC', ic = Y.el - 14; if (!c && iu.some(u => Math.abs(u - X) < 20)) continue; iu.push(X);
     s.push(`<path d="M${x(r.km)} ${ic + 10}V${ey(trk.at(r.km)[2])}" stroke="${c ? '#0060D0' : m.c}" stroke-width="${c ? 2 : 1.2}"/>`, c ? `<rect x="${X - 11}" y="${ic - 10}" width="22" height="20" rx="5" fill="${t === 'S' ? '#1E7B34' : t === 'G' ? '#1C1C1E' : '#0060D0'}" stroke="#fff"/><text x="${X}" y="${ic + 4.5}" text-anchor="middle" class="b" style="fill:#fff">${t}</text>` : `<circle cx="${X}" cy="${ic}" r="9" fill="#fff" stroke="${m.c}" stroke-width="2.5"/><text x="${X}" y="${ic + 4}" text-anchor="middle" class="e">${m.e}</text>`);
-    const nm = c ? q.name.match(/^PC\s?\d+/i)?.[0] || ({ スタート: 'スタート', ゴール: 'ゴール' })[q.type] || q.name.slice(0, 6) : m.s || q.name.slice(0, 6), lb = c ? `${nm} ${C.hm(r.arr)}` : nm, w = wid(lb), an = X < w / 2 ? 'start' : X > W - w / 2 ? 'end' : 'middle', L = an === 'start' ? 0 : an === 'end' ? W - w : X - w / 2;
+    const nm = c ? q.name.match(/^PC\s?\d+/i)?.[0] || ({ スタート: 'スタート', ゴール: 'ゴール' })[q.type] || cut(q.name) : m.s || cut(q.name), lb = c ? `${nm} ${C.hm(r.arr)}` : nm, w = wid(lb), an = X < w / 2 ? 'start' : X > W - w / 2 ? 'end' : 'middle', L = an === 'start' ? 0 : an === 'end' ? W - w : X - w / 2;
     for (let n = 0; n < lab; n++) if (!lu[n].some(([a, b]) => L < b && L + w > a)) { lu[n].push([L, L + w]); tx(an === 'start' ? 1 : an === 'end' ? W - 1 : X, ic - 14 - n * 15, h(lb), c ? 'b' : 'n', an); break; }
   }
   if (wx) {
