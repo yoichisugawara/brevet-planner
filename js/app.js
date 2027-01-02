@@ -207,10 +207,14 @@ const gaGo = async () => { if (!GA.usable() || S.ga !== 1) return; let id = awai
 const gaC = () => !GA.usable() || S.ga != null ? '' : `<div class="g nxt gac"><strong>利用状況の集計について</strong><p>アプリの改善のために、開いた画面と使った機能の種類を、Googleアナリティクスへ送ります。計画の中身、ルート、現在地、APIキーは送りません。「設定」でいつでも変えられます。</p><div class="row">${btn('送らない', 'gano', { c: 'grow' })}${btn('わかりました', 'gaok', { c: 'grow' })}</div><button type="button" class="lk" data-act="gah">くわしく見る</button></div>`;
 const helpTo = t => { go('help'); const d = [...document.querySelectorAll('.help details')].find(x => x.querySelector('summary').textContent.includes(t)); if (d) { d.open = true; d.scrollIntoView({ block: 'start' }); } };
 // 新しい版が届いたら知らせる。開いた直後でまだ何も触っていなければ、そのまま新しい版に切りかえる
-let touched = false; for (const t of ['pointerdown', 'keydown', 'change']) addEventListener(t, () => { touched = true; }, { capture: true, once: true });
+const BUILD = '294fde471a'; let touched = false; for (const t of ['pointerdown', 'keydown', 'change']) addEventListener(t, () => { touched = true; }, { capture: true, once: true });
 function swGo() {
   const sw = navigator.serviceWorker, had = !!sw.controller; let reg, at = Date.now(), done = false;
-  sw.addEventListener('controllerchange', () => { if (!had || done) return; done = true; if (!touched && performance.now() < 3e4) return location.reload(); S.upd = true; if (['plan', 'files'].includes(S.view)) render(); toast('新しい版が届きました。', '切りかえる', () => A.updgo(), 12000); });
+  // 読み込みの途中で新しい版に入れかわると、古い画面と新しい部品が混ざる。番号を比べて気づき、開き直す(同じ版への開き直しは一度だけ)
+  const once = v => { try { if (sessionStorage.getItem('upd') === v) return false; sessionStorage.setItem('upd', v); return true; } catch { return false; } };
+  const fresh_ = v => { if (done) return; done = true; if (!touched && performance.now() < 3e4 && once(v)) return location.reload(); S.upd = true; if (['plan', 'files'].includes(S.view)) render(); toast('新しい版が届きました。', '切りかえる', () => A.updgo(), 12000); };
+  const ask = () => sw.controller?.postMessage('ver'); sw.addEventListener('message', e => { const v = e.data?.ver; if (typeof v === 'string' && v !== BUILD) fresh_(v); });
+  sw.addEventListener('controllerchange', () => { if (had) ask(); }); if (had) ask();
   sw.register('sw.js', { updateViaCache: 'none' }).then(r => { reg = r; }).catch(console.warn);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && reg && navigator.onLine && Date.now() - at > 6e5) { at = Date.now(); reg.update().catch(() => { }); } });
 }
